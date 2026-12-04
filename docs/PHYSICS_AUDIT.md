@@ -5,14 +5,15 @@ conservation laws, thermodynamic identities, limiting behaviour, cross-module
 agreement — over a wide sweep of materials, velocities and densities.
 
 ```bash
-python scripts/physics_audit.py       # 516 checks; exits non-zero on failure
+python scripts/physics_audit.py       # 562 checks; exits non-zero on failure
 ```
 
 It is not the test suite. The test suite guards behaviour we chose; the audit
 looks for behaviour physics forbids. Run it after touching any of `eos.py`,
-`ionization.py`, `impact.py`, `expansion.py` or `emp.py`.
+`ionization.py`, `impact.py`, `expansion.py`, `expansion_2t.py`, `emp.py`, or
+`coupling.py`.
 
-**Current status: 516 pass, 0 fail, 1 warning, 2 notes.**
+**Current status: 562 pass, 0 fail, 0 warnings, 2 notes.**
 
 ---
 
@@ -445,3 +446,118 @@ treatment here.
 That is a measurement, not a fix: it tells you what the right answer is at a
 point, and does not by itself give `ionization.py` a continuous closure.
 Setting it up is `docs/SOLVERS.md` §5.
+
+---
+
+## Seven more defects caught and fixed (Phase 1 audit)
+
+A deeper end-to-end physics audit (Sections 13–16 of `scripts/physics_audit.py`)
+caught seven additional bugs across Stages 1–4 and the PIConGPU bridge:
+
+### 8. `expansion_2t.py` unpacked `gaussian_shells` backwards and used `Z_eff = 0.05`
+
+`gaussian_shells(n_shell)` returns `(mass_fraction, density_weight)`.
+`expansion_2t.py` unpacked them as `(x_shell, w_shell)` and applied
+`exp(-0.5 * x_shell**2)` to the mass fractions, collapsing all 24 shells to
+core density (`~0.998`) and dropping the $\xi^2$ spherical Jacobian. In
+addition, `nu_ei` and `alpha_radiative` used `max(Zbar, 0.05)` instead of
+`max(Zbar, 1.0)` (a 20× underestimate of Coulomb scattering in a partially
+ionised gas where every actual ion has charge ≥ 1), and photon-carried
+radiative-recombination binding energy was double-counted.
+
+**Important correction to the section above.** The earlier headline result
+**β = 3.65** for linear-EOS 2T was an artefact of those two bugs acting
+together. With true Gaussian shells, `Z_eff = max(Z, 1.0)`, and initial `T0`
+solved so the shell-averaged 2T energy matches Stage 1's `u_atom`, linear-EOS
+2T gives **β = 5.14** (after Phase 2 ionisation/GMS upgrades), while
+**Tillotson EOS + 2T gives β = 4.12** — see below.
+
+### 9. Stage 1 → Stage 2 manufactured ~2× mass and energy
+
+`expansion.py` and `expansion_2t.py` set `N_heavy = m_vapour / m_atom` while
+inheriting Stage 1's `r_plume0`, `T0`, and `u_atom` computed for the
+superheated `m_plasma` subset (`m_plasma < m_vapour`), creating up to 2× extra
+plume mass, charge, and internal energy across the handoff. Both now use
+`m_plasma` (falling back to `m_vapour` only when `m_plasma == 0`).
+
+### 10. Target isobaric core kink and Kapton/SiO₂ zero-energy "plasma" dead zone
+
+`_shell_integrals` in `impact.py` still held the target core flat at `P_ic`
+(producing a step kink identical to Defect 3), and materials with
+`E_subl > E_vap` (`Kapton`, `SiO2`) had a velocity band where `m_plasma > 0`
+yet `u_atom == 0` (300 K neutral "plasma"). `_shell_integrals` now uses the
+same smooth `peak_pressure_profile` with the exact plasma-threshold radius
+`r_pl`, and requires `E >= max(E_vap, E_subl)` for superheated plasma.
+
+### 11. Low-Z scaling in `radiation.py`
+
+For $\bar Z < 1$, bremsstrahlung scaled as $\bar Z^3 n_h^2$ and radiative
+recombination as $\bar Z n_h^2$ instead of $n_e n_i = \bar Z^2 n_h^2$ (since
+neutrals neither emit bremsstrahlung nor capture electrons radiatively, and
+every ion has $Z_{\rm ion} \ge 1$). Both now use $n_i = n_e / \max(\bar Z, 1)$.
+
+### 12. EMP epoch divergence, `n_freq` dependence, and Parseval factor
+
+`simulate_emp` summed epoch dipoles without `dt` weighting (diverging with
+`n_epochs`), `EMPResult.band_field()` scaled as $1/\sqrt{n_{\rm freq}}$,
+`energy_radiated` missed a $1/\pi$ Parseval factor, and
+`emission_at_frequency` had an extra $\pi$ inside $\arctan$. All four are
+fixed and pinned in Section 14 of the audit; `CALIBRATED_XI` was recalibrated
+from `15.0` to `30.0` (free space) following the Stage 1→2 mass fix.
+
+### 13. Uncoupled capacitor integral in Stage 4 charging
+
+`simulate_charging` integrated thermal electron current without self-limiting
+at the floating potential (producing unphysical $10^8$ V on an uncharged
+dielectric). Replaced with an unconditionally stable implicit backward-Euler
+ODE matching `floating_potential()` exactly (`J_net(phi_f) = 0`), plus an
+`initial_potential` parameter for pre-charged spacecraft surfaces.
+
+### 14. PIConGPU bridge Debye-length unit bug (107.7×)
+
+`PIConGPUConfig.lambda_debye` passed `T_eV * K_PER_EV` to `debye_length(n_e, T_eV)`,
+which expects `T_eV` directly, inflating $\lambda_D$ and grid spacing by
+$\sqrt{11604.5} = 107.7\times$. Section 16 of the audit now pins
+`PIConGPUConfig.lambda_debye == WarpXEMPConfig.lambda_De == debye_length`.
+
+---
+
+## Phase 2 fidelity upgrades — closing the pressure-ionisation step and EOS ceiling
+
+Four core closures were upgraded (all verified in Section 17 of
+`scripts/physics_audit.py`, bringing the audit to **562 passed, 0 warned, 0 failed**):
+
+1. **Pressure-ionisation step eliminated (`ionization.py`).** Replacing the
+   `max(lambda_D, R_ws)` continuum-lowering floor with the thermodynamically
+   stable Ebeling–Padé form
+   $\Delta\chi_j = (j+1)e^2/[4\pi\varepsilon_0(\lambda_D + R_{\rm ws} + 0.25\,b_{\rm cl})]$
+   satisfies $\partial(\Delta\chi/kT)/\partial\ln n_e \le 1/2 < 1$ globally,
+   proving a unique $C^\infty$ Saha root everywhere. The `W→Al 30 km/s` audit
+   warning is **gone** (0 warnings), and the whole-grid worst-case table error
+   fell from `0.119 / 78%` at `n = 5×10²⁸` to `0.043 / 18%` in the dilute tail.
+2. **True multi-species Saha & GMS Coulomb log (`ionization.py`).**
+   `saha_solve_mixture` solves each element's ionisation ladder against the
+   shared electron density (dispatched automatically by `saha_solve` for
+   `mix_materials`), raising `W→Al` 40 km/s $T_e$ to `0.94 eV` (closing that
+   validation check: now **34/36 passing**). `coulomb_log(..., model="gms")`
+   stays smooth and positive at $\Gamma \gg 1$, and `collision_frequency_en`
+   adds optional electron–neutral collisions (`include_neutral_collisions`).
+3. **Nonlinear Tillotson & tabular EOS (`eos.py`).** `TillotsonEOS` (`Al`,
+   `Fe`, `Cu`, with exact quadratic Rankine–Hugoniot and isentropic release
+   ODE) and `TabularEOS` remove the linear $U_s$–$u_p$ over-compression above
+   30 km/s. On `Al`, shock thresholds move from `94 / 374 / 1504 GPa` to
+   **`84 / 161 / 587 GPa`** (matching SESAME `~80 / 165 / 500 GPa`).
+4. **Honest β progression (Fe→Al, 40–72 km/s, zero fitted parameters):**
+
+| EOS + Stage 2 | β (40–72 km/s) | $Q_{\rm frozen}$ (50 km/s, 1 pg) | vs Close 2013 (3.48) |
+|---|---|---|---|
+| linear + 1T (default) | 6.74 | 6.76×10⁻⁹ C | 1.94× (`OPEN`) |
+| linear + 2T | 5.14 | 4.53×10⁻⁸ C | 1.48× |
+| Tillotson + 1T | 5.00 | 8.93×10⁻⁸ C | 1.44× |
+| **Tillotson + 2T** | **4.12** | 2.91×10⁻⁷ C | **1.19×** |
+
+5. **EMP & Stage 4 realism (`emp.py`, `coupling.py`).** Added `ground_plane`
+   (exact 2× image dipole), `apply_plasma_cutoff` (WKB evanescence), and
+   Bethe slot-aperture shielding (`shielding_effectiveness_dB`,
+   `monopole_effective_height`, `aperture_length`).
+

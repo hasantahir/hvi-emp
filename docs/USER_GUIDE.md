@@ -310,17 +310,25 @@ you can replace any one of them. See §10.
 | `n_decay` | `2.0` | shock-decay exponent, `P ~ r^-n` |
 | `core_scale` | `1.0` | isobaric-core radius / projectile radius |
 | `plume_expansion_factor` | `3.0` | Stage-1 → Stage-2 handoff density |
+| `eos_model` | `"linear"` | `"linear"`, `"tillotson"` (`Al`, `Fe`, `Cu`), or `"auto"` |
 | `t_end` | `None` | expansion end time [s]; auto if `None` |
+| `expansion_model` | `"1T"` | `"1T"` (equilibrium Saha + freeze-out) or `"2T"` ($T_e \neq T_i$) |
+| `aspect0` | `0.5` | initial `R_z / R_r` (calibrated to cosine angular law; `1.0` = isotropic) |
+| `include_neutral_collisions` | `False` | include electron–neutral `nu_en` in the kinetic transition criterion |
 | `r_sensor` | `0.30` | EMP sensor standoff [m] |
 | `theta_deg` | `90.0` | angle from dipole axis; 90° = broadside max |
 | `f_max` | `5e9` | top of the reported spectrum [Hz] |
 | `separation_factor` | `1.0` | charge displacement / Debye length |
-| `closure` | `"debye"` | `"debye"` (conservative) or `"fletcher"` (upper bound) |
+| `closure` | `"debye"` | `"debye"` (lower bound), `"calibrated"` (ξ=30), or `"fletcher"` (upper bound) |
+| `ground_plane` | `False` | include 2× conducting-panel image dipole enhancement |
+| `apply_plasma_cutoff` | `False` | apply WKB evanescence attenuation below local $\omega_{pe}$ |
 | `bands` | `(315e6, 916e6)` | narrowband antenna frequencies [Hz] |
 | `standoff` | `0.10` | distance to the charged surface [m] |
+| `initial_potential` | `0.0` | pre-impact dielectric surface potential [V] (e.g. `-1000.0` in GEO) |
 | `loop_area` | `1e-2` | worst-case harness loop area [m²] |
 | `wire_length` | `0.10` | exposed conductor length [m] |
-| `shielding_dB` | `40.0` | enclosure shielding effectiveness [dB] |
+| `shielding_dB` | `40.0` | low-frequency enclosure shielding effectiveness [dB] |
+| `aperture_length` | `0.0` | longest unsealed enclosure seam/slot [m]; `0` = flat `shielding_dB` |
 | `verbose` | `False` | print the summary as it runs |
 
 ### 5.2 The four parameters that are *not* fixed by first principles
@@ -345,12 +353,16 @@ vaporisation thresholds and velocity *scalings* are the reliable outputs.
 |---|---|---|---|
 | `simulate_expansion` | `n_shell` | `24` | Lagrangian shells in the Gaussian profile |
 | | `n_out` | `400` | output time samples |
-| | `aspect0` | `1.0` | initial `R_z / R_r` |
 | | `include_bulk_drift` | `True` | give the plume a centre-of-mass velocity |
+| | `radiative_cooling` | `True` | bremsstrahlung + radiative recombination losses |
+| | `sigma_en` | `1e-19` | electron–neutral momentum-transfer cross-section [m²] |
 | | `rtol`, `atol` | `1e-8`, `1e-14` | ODE tolerances |
+| `simulate_expansion_2t` | `recombination_heating` | `True` | return three-body binding energy to electrons |
+| | `equilibration` | `True` | electron–ion Coulomb thermal equilibration |
 | `simulate_emp` | `n_freq` | `4096` | spectrum resolution |
-| | `n_epochs` | `60` | plume epochs sampled as dipole sources |
+| | `n_epochs` | `120` | plume epochs sampled as dipole sources |
 | | `coherent` | `True` | coherent (upper) vs random-phase (lower) sum |
+| | `include_near_field` | `False` | include $1/r^2$ induction and $1/r^3$ static terms in broadband spectrum |
 | `simulate_charging` | `dielectric_thickness` | `1.27e-4` | 5 mil Kapton [m] |
 | | `dielectric_eps_r` | `3.4` | Kapton; use ~4 for coverglass |
 | | `secondary_yield` | `0.3` | secondary-electron emission coefficient |
@@ -526,21 +538,20 @@ from hvi_emp import run_scenario
 
 for standoff in (0.02, 0.05, 0.10, 0.30, 1.00):
     sc = run_scenario("Olivine", "Al", mass=1e-6, velocity=59e3,
-                      standoff=standoff)
+                      standoff=standoff, initial_potential=-1000.0)
     d = sc.charging.diagnostics
     print(f"standoff {standoff*100:5.1f} cm: "
           f"V_diff = {sc.charging.peak_differential_V:8.1f} V, "
           f"ESD = {str(sc.charging.esd_risk):<5} "
-          f"breakdown = {str(d['breakdown_saturated']):<5} "
-          f"(uncapped {abs(d['V_dielectric_unclipped']).max():.2e} V)")
+          f"breakdown = {str(d['breakdown_saturated']):<5}")
 ```
 
-The reported potential saturates at the dielectric breakdown voltage
-(2540 V for 127 µm Kapton). That clip is physical: past it the dielectric
-discharges, and the meaningful statement is "it broke down", not a voltage.
-The uncapped capacitor-model value is kept in `diagnostics` for diagnosis
-only — for a surface engulfed by the plume it reaches ~5×10⁸ V, which is
-five orders of magnitude beyond what the material can hold.
+`simulate_charging` integrates the self-consistent plasma current balance
+implicitly, so an initially uncharged surface (`initial_potential=0.0`)
+self-limits at the local floating potential `phi_float` (~few volts), whereas a
+pre-charged dielectric (e.g. `-1000 V` in GEO) discharges toward `phi_float`
+(and is clipped at dielectric breakdown — 2540 V for 127 µm Kapton — if
+`initial_potential` exceeds it).
 
 ### 7.8 Batch runs to JSON
 
@@ -548,6 +559,24 @@ five orders of magnitude beyond what the material can hold.
 for v in 30e3 40e3 50e3 60e3 72e3; do
   python -m hvi_emp --quiet run --velocity $v --t-end 1e-5 --json run_$v.json
 done
+```
+
+### 7.9 High-fidelity run (Tillotson EOS + 2T + ground plane + aperture shielding)
+
+```python
+from hvi_emp import run_scenario
+
+sc = run_scenario(
+    "Fe", "Al", mass=1e-12, velocity=50e3,
+    eos_model="tillotson",           # exact Tillotson RH + release ODE
+    expansion_model="2T",            # T_e != T_i with recombination heating
+    include_neutral_collisions=True, # electron-neutral damping at low Zbar
+    ground_plane=True,               # 2x conducting-panel image dipole
+    apply_plasma_cutoff=True,        # WKB evanescence below local omega_pe
+    initial_potential=-1000.0,       # pre-charged GEO dielectric [V]
+    aperture_length=0.05,            # 5 cm unsealed enclosure seam [m]
+)
+print(sc.summary())
 ```
 
 ---

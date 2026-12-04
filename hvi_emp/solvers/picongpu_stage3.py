@@ -168,7 +168,7 @@ class PIConGPUConfig:
     # -- derived plasma quantities ----------------------------------------
     @property
     def lambda_debye(self) -> float:
-        return debye_length(self.n_e0, self.T_eV * K_PER_EV)
+        return debye_length(self.n_e0, self.T_eV)
 
     @property
     def omega_pe(self) -> float:

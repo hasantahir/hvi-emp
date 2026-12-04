@@ -29,13 +29,15 @@ from .constants import *                     # noqa: F401,F403
 from .materials import (ALUMINIUM, COPPER, DOLOMITE, GLASS, IRON, KAPTON,
                         OLIVINE, TUNGSTEN, Material, get_material,
                         list_materials)
-from .eos import (ImpactState, hugoniot_state, impedance_match,
-                  phase_thresholds, release_state, residual_energy,
-                  vapour_fraction)
+from .eos import (ImpactState, TabularEOS, TillotsonEOS, TillotsonParams,
+                  get_tillotson, hugoniot_state, impedance_match,
+                  phase_thresholds, register_tillotson, release_state,
+                  residual_energy, vapour_fraction)
 from .ionization import (IonisationState, IonisationTable,
-                         collision_frequency_ei, coupling_parameter,
-                         debye_length, get_table, plasma_frequency,
-                         recombination_time, saha_solve)
+                         collision_frequency_ei, collision_frequency_en,
+                         coupling_parameter, debye_length, get_table,
+                         plasma_frequency, recombination_time, saha_solve,
+                         saha_solve_mixture)
 from .impact import (ImpactResult, Projectile, available_empirical_laws,
                      empirical_charge_yield, simulate_impact)
 from .jetting import (JetState, critical_angle, downrange_threshold,
@@ -48,7 +50,8 @@ from .propagation import (cutoff_frequency, dust_optical_depth,
                           refractive_index, transmission)
 from .coupling import (ChargingResult, CouplingResult, UPSET_THRESHOLDS,
                        anomaly_assessment, couple_to_structure,
-                       floating_potential, simulate_charging)
+                       floating_potential, monopole_effective_height,
+                       shielding_effectiveness_dB, simulate_charging)
 from .pipeline import Scenario, run_scenario, velocity_sweep
 
 __version__ = "1.0.0"
@@ -60,12 +63,14 @@ __all__ = [
     "ALUMINIUM", "IRON", "TUNGSTEN", "COPPER", "GLASS", "KAPTON",
     "OLIVINE", "DOLOMITE",
     # eos
-    "ImpactState", "hugoniot_state", "impedance_match", "release_state",
+    "ImpactState", "TillotsonParams", "TillotsonEOS", "TabularEOS",
+    "register_tillotson", "get_tillotson",
+    "hugoniot_state", "impedance_match", "release_state",
     "residual_energy", "phase_thresholds", "vapour_fraction",
     # ionisation
-    "IonisationState", "IonisationTable", "saha_solve", "get_table",
-    "plasma_frequency", "debye_length", "collision_frequency_ei",
-    "recombination_time", "coupling_parameter",
+    "IonisationState", "IonisationTable", "saha_solve", "saha_solve_mixture",
+    "get_table", "plasma_frequency", "debye_length", "collision_frequency_ei",
+    "collision_frequency_en", "recombination_time", "coupling_parameter",
     # stages
     "Projectile", "ImpactResult", "simulate_impact",
     "JetState", "critical_angle", "jet_velocity", "downrange_threshold",
@@ -78,6 +83,7 @@ __all__ = [
     "dust_optical_depth",
     "ChargingResult", "CouplingResult", "simulate_charging",
     "couple_to_structure", "floating_potential", "anomaly_assessment",
+    "shielding_effectiveness_dB", "monopole_effective_height",
     "UPSET_THRESHOLDS",
     # pipeline
     "Scenario", "run_scenario", "velocity_sweep",

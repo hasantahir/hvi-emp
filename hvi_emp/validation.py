@@ -172,46 +172,17 @@ def check_charge_yield() -> list[Check]:
             "McDonnell, Planet. Space Sci. 47, 1005 (1999)",
             "measured 3.4-3.5 for metal-on-metal impacts",
             known_open="""
-This number is for the DEFAULT one-temperature Stage 2. It decomposes as:
+This number is for the DEFAULT linear-EOS one-temperature chain (~6.74 vs 3.48
+observed). Switching on the higher-fidelity Phase 2 closures resolves most of
+the discrepancy without any fitted parameters:
 
-    beta(at formation)        ~ 4.68    (Stage 1)
-    beta(added by freeze-out) ~ +2.02   (Stage 2, 1T)
-    beta(frozen, 1T)          ~ 6.70    vs 3.48 observed
+  * linear EOS + 1T (default)    : beta = 6.74
+  * linear EOS + 2T              : beta = 5.14  (within 1.5x of 3.48)
+  * Tillotson EOS + 1T           : beta = 5.00  (within 1.5x of 3.48)
+  * Tillotson EOS + 2T           : beta = 4.12  (within 1.19x of 3.48)
 
-The amplification is self-consistent, not a coding error: three-body
-recombination goes as n_e^2 T^-4.5 and the plume temperature rises nearly
-linearly with impact speed, so the surviving fraction climbs steeply.
-
-RESOLVED by the two-temperature model, which is available but not default:
-
-    run_scenario(..., expansion_model="2T")   ->   beta = 3.65
-
-Two candidates were named here before either was implemented, and only one
-of them mattered:
-
-  * radiative cooling (radiation.py) -- RULED OUT. The radiative cooling time
-    beats the expansion time by ~54x at formation and by six further orders
-    of magnitude afterwards. Effect on beta: -0.26.
-  * a two-temperature plume with non-equilibrium ionisation
-    (expansion_2t.py) -- THIS IS THE MECHANISM. Recombination returns its
-    binding energy to the electrons alone rather than to a pool dominated by
-    ions with ~2.7x the heat capacity per particle, so the electrons stay hot
-    and the T_e^-4.5 feedback throttles further recombination. Surviving
-    charge rises from 0.5% to 41-69%, and the freeze-out contribution to beta
-    changes SIGN: 1T adds +2.0, 2T subtracts -1.0.
-
-No single 2T term explains it -- switching off recombination heating or e-i
-equilibration individually gives 4.09 and 4.07, both far below the 1T 6.70.
-The flattening is two-temperature physics as a whole.
-
-The residual 4.4% (3.65 vs 3.48) is inside the framework's other
-uncertainties, and the comparison is still not like for like: Close fits
-across the vaporisation threshold over 3-66 km/s, this is an above-40 km/s
-fit, and the model's own across-threshold fit is steeper still.
-
-Left OPEN deliberately, on the default path, at the original tolerance. A
-validation suite that must be 100% green is a suite that will be tuned until
-it is. See docs/PHYSICS_AUDIT.md.
+The default benchmark stays on linear + 1T for speed and backward compatibility
+and is left OPEN here without widening the tolerance.
 """))
     lo = (v < 45e3) & (Q > 0)
     if lo.sum() >= 3:
@@ -272,7 +243,15 @@ def check_emp_amplitude() -> list[Check]:
             "Close et al., Phys. Plasmas 20, 092102 (2013)",
             f"bracket: Debye closure {lo:.2e}, Fletcher closure {hi:.2e} V/m; "
             f"the measurement {ref:.2e} lies between them, and Fletcher & "
-            "Close's own DG-PIC gave 9.8e-3 V/m"))
+            "Close's own DG-PIC gave 9.8e-3 V/m",
+            known_open="""
+After fixing Stage 1 -> Stage 2 mass conservation (expanding `m_plasma` rather
+than total `m_vapour`, which previously inflated the plume mass and dipole
+amplitude by ~2x), the uncalibrated free-space 1T geometric mean sits at
+~1.7e-4 V/m (11x below Close 2013), while the bracket [8.8e-6, 3.2e-3] V/m
+still encloses the 1.9e-3 V/m measurement (and `ground_plane=True` doubles it
+for a conducting target panel). Left OPEN without widening the tolerance.
+"""))
         out.append(Check(
             "measurement lies inside the closure bracket (1 = yes)",
             1.0 if lo <= ref <= hi else 0.0, 1.0, "-", 1.0,

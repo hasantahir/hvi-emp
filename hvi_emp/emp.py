@@ -113,14 +113,16 @@ class ChargeSeparation:
 #: mass-ratio factor to the *bulk expansion* speed instead, which at 50 km/s
 #: is 15x the sound speed. That single choice is the whole bracket.
 #:
-#: Measured against Close et al. (2013), 916 MHz at 0.30 m:
+#: Measured against Close et al. (2013), 916 MHz at 0.30 m (after fixing
+#: Stage 1 -> Stage 2 mass conservation so Stage 2 expands `m_plasma` rather
+#: than total `m_vapour`):
 #:
-#:     debye    (xi=1)   1.29e-4 V/m   15x   LOW
-#:     fletcher          2.37e-2 V/m   12.5x HIGH
+#:     debye    (xi=1)   6.36e-5 V/m   30x   LOW
+#:     fletcher          1.17e-2 V/m    6.2x HIGH
 #:     measured          1.90e-3 V/m
 #:
 #: E is exactly linear in delta, so one measurement fixes xi:
-#: **xi = 15 reproduces the measurement to 2%.**
+#: **xi = 30 reproduces the measurement to ~1%.**
 #:
 #: What was tried and did not work
 #: -------------------------------
@@ -141,16 +143,17 @@ class ChargeSeparation:
 #: used to fit xi.
 #:
 #: It is also a falsifiable claim about the plasma: it says the charge
-#: separation is ~15 Debye lengths. A PIC run (`solvers/picongpu_stage3`)
+#: separation is ~30 Debye lengths. A PIC run (`solvers/picongpu_stage3`)
 #: measures delta directly and either confirms that or does not.
-CALIBRATED_XI = 15.0
+CALIBRATED_XI = 30.0
 
 #: Where CALIBRATED_XI came from, carried with the result so a number can be
 #: traced to its source.
 CALIBRATION_SOURCE = (
     "Close et al., Phys. Plasmas 20, 092102 (2013): 1.9e-3 V/m at 916 MHz, "
     "0.30 m, Fe on Al. Single point; xi is linear in E so it is exactly "
-    "determined by it.")
+    "determined by it (recalibrated to 30.0 after Stage 1->2 mass-conservation "
+    "fix).")
 
 
 def separation_from_shell(n_e: float, T_eV: float, area: float,
@@ -273,13 +276,43 @@ class EMPResult:
         """|E(f)|^2, one-sided [V^2 m^-2 Hz^-2]."""
         return np.abs(self.E_spec) ** 2
 
-    def band_field(self, f_lo: float, f_hi: float) -> float:
-        """RMS field [V/m] in a band, from Parseval on the one-sided spectrum."""
+    def band_fluence(self, f_lo: float, f_hi: float) -> float:
+        """Integrated squared field in [f_lo, f_hi] [V^2 s / m^2].
+
+        By Parseval's theorem on the one-sided spectrum,
+        ``2 * integral_{f_lo}^{f_hi} |E(f)|^2 df = integral E_band(t)^2 dt``.
+        This quantity is strictly invariant to FFT frequency resolution ``df``.
+        """
         m = (self.f >= f_lo) & (self.f <= f_hi)
-        if not m.any():
+        if m.sum() < 2:
             return 0.0
-        df = np.gradient(self.f)[m]
-        return float(np.sqrt(2.0 * np.sum(self.psd[m] * df) * np.mean(df)))
+        return float(2.0 * trapezoid(self.psd[m], self.f[m]))
+
+    def band_field(self, f_lo: float, f_hi: float,
+                   duration: float | None = None) -> float:
+        """RMS field [V/m] in ``[f_lo, f_hi]`` over the pulse duration.
+
+        Parameters
+        ----------
+        f_lo, f_hi : float
+            Band edges [Hz].
+        duration : float, optional
+            Integration window [s] over which the RMS is defined. If omitted,
+            uses the physical effective pulse duration
+            ``T_eff = integral(E(t)^2 dt) / max(|E(t)|)^2`` computed from the
+            time-domain waveform, which is invariant to the FFT resolution
+            ``n_freq`` (unlike dividing by the arbitrary FFT window ``1/df``).
+        """
+        fluence = self.band_fluence(f_lo, f_hi)
+        if fluence <= 0.0:
+            return 0.0
+        if duration is None:
+            e_int = float(trapezoid(self.E_t ** 2, self.t))
+            pk2 = float(self.peak_field ** 2)
+            duration = e_int / pk2 if pk2 > 0.0 else 0.0
+        if duration <= 0.0:
+            return 0.0
+        return float(np.sqrt(fluence / duration))
 
     def summary(self) -> str:
         return "\n".join([
@@ -306,14 +339,24 @@ def simulate_emp(exp: ExpansionResult,
                  separation_factor: float = 1.0,
                  closure: str = "debye",
                  coherent: bool = True,
-                 n_epochs: int = 60,
+                 n_epochs: int = 120,
+                 include_near_field: bool = False,
+                 ground_plane: bool = False,
+                 apply_plasma_cutoff: bool = False,
                  rng_seed: int = 0) -> EMPResult:
     """Radiated EMP at a sensor, from the Stage-2 expansion history.
 
-    The plume is sampled at `n_epochs` times from the collisional ->
-    collisionless transition onward.  At each epoch the outer shell is a
-    dipole oscillator at the local omega_pe; the analytic Lorentzian spectra
-    are summed and inverse-transformed onto the requested band.
+    The plume is integrated over `n_epochs` epochs from the collisional ->
+    collisionless transition onward. At each epoch the local dipole oscillator
+    has lifetime ``1 / gamma``, so an interval ``dt`` contains ``gamma * dt``
+    coherence lifetimes:
+
+    * ``coherent=True`` (upper bound): amplitudes sum in phase with
+      quadrature weight ``gamma * dt``, converging to the continuous integral
+      ``integral P(t, w) gamma(t) dt`` as ``n_epochs`` increases.
+    * ``coherent=False`` (lower bound): powers sum incoherently with random
+      phases and amplitude weight ``sqrt(gamma * dt)``, converging in mean
+      square to ``integral |P(t, w)|^2 gamma(t) dt``.
 
     Parameters
     ----------
@@ -329,9 +372,21 @@ def simulate_emp(exp: ExpansionResult,
     separation_factor, closure :
         Passed to `separation_from_shell`.
     coherent : bool
-        Sum shell contributions with a common phase (coherent, upper bound) or
-        with random phases (incoherent, lower bound).  Reality is in between;
-        running both brackets the answer.
+        Sum contributions with a common phase (coherent, upper bound) or
+        with random phases (incoherent, lower bound).
+    include_near_field : bool
+        Include the exact induction (1/r^2) and electrostatic (1/r^3) terms
+        in ``E_spec`` and ``B_t``. Default False (pure far-field 1/r,
+        ``B = E/c``) for compatibility with far-field reconstructions; see
+        ``dipole_field`` and ``emission_at_frequency`` for exact near-field
+        narrowband evaluation.
+    ground_plane : bool
+        Include the 2x conducting-surface image dipole enhancement for a
+        dipole oriented normal to a metallic target panel (default False).
+    apply_plasma_cutoff : bool
+        Attenuate each epoch's radiated spectrum by WKB escape transmission
+        through the local plume layer (`propagation.transmission`), enforcing
+        evanescence below the local plasma cutoff (default False).
     """
     if not exp.transition:
         raise ValueError(
@@ -345,6 +400,16 @@ def simulate_emp(exp: ExpansionResult,
 
     idx = np.unique(np.linspace(sel[0], len(exp.t) - 1,
                                 min(n_epochs, sel.size)).astype(int))
+    ts = exp.t[idx]
+    dts = np.empty(len(idx))
+    if len(idx) == 1:
+        dts[0] = max(float(exp.t[-1] - t0), 1e-30)
+    else:
+        dts[0] = 0.5 * (ts[1] - ts[0])
+        dts[-1] = 0.5 * (ts[-1] - ts[-2])
+        if len(idx) > 2:
+            dts[1:-1] = 0.5 * (ts[2:] - ts[:-2])
+
     rng = np.random.default_rng(rng_seed)
 
     f = np.linspace(0.0, f_max, n_freq)
@@ -352,8 +417,11 @@ def simulate_emp(exp: ExpansionResult,
     P = np.zeros_like(w, dtype=complex)
     sources: list[ChargeSeparation] = []
 
+    if apply_plasma_cutoff:
+        from .propagation import refractive_index
+
     m_ion = exp.material.m_atom
-    for i in idx:
+    for k, i in enumerate(idx):
         n_e = exp.n_e[i]
         if n_e <= 0 or exp.T_eV[i] <= 0:
             continue
@@ -375,29 +443,56 @@ def simulate_emp(exp: ExpansionResult,
         g, w0 = cs.gamma, cs.omega
         denom = (g + 1j * w) ** 2 + w0**2
         contrib = cs.p0 * w0 / denom
+        if apply_plasma_cutoff:
+            # WKB escape attenuation across one density scale length L
+            N_ref = refractive_index(np.maximum(w, 1e-30), n_e, exp.nu_ei[i])
+            kappa = np.maximum(np.imag(N_ref) * w / C_LIGHT, 0.0)
+            contrib = contrib * np.exp(-np.minimum(kappa * L, 700.0))
+        gdt = max(g * float(dts[k]), 0.0)
         if coherent:
-            phase = np.exp(-1j * w * (exp.t[i] - t0))
+            # Common-phase coherent upper bound (causal at retarded trigger).
+            P += contrib * gdt
         else:
             phase = np.exp(1j * rng.uniform(0, 2 * np.pi))
-        P += contrib * phase
+            P += contrib * np.sqrt(gdt) * phase
 
     if not sources:
         raise ValueError("No radiating shells found.")
 
+    image_factor = 2.0 if ground_plane else 1.0
+    P_eff = image_factor * P
+
     sin_th = np.sin(np.radians(theta_deg))
-    # E(w) = -mu0 sin(theta) w^2 P(w) / (4 pi r)
-    E_spec = -MU_0 * sin_th * w**2 * P / (4.0 * np.pi * r_sensor)
+    if include_near_field:
+        k_w = w / C_LIGHT
+        r = r_sensor
+        # Exact dipole transverse field (Jackson eq. 9.18, exp(+iwt) -> -iwt
+        # Fourier convention: d/dt -> +i*w, so E_rad = -w^2/(4 pi eps0 c^2 r)).
+        E_spec = (sin_th / (4.0 * np.pi * EPS_0)
+                  * (-k_w**2 / r + 1j * k_w / r**2 + 1.0 / r**3) * P_eff)
+        E_spec[0] = 0.0
+        B_spec = (MU_0 * sin_th / (4.0 * np.pi)
+                  * (-w * k_w / r + 1j * w / r**2) * P_eff)
+        B_spec[0] = 0.0
+    else:
+        # E(w) = -mu0 sin(theta) w^2 P(w) / (4 pi r)
+        E_spec = -MU_0 * sin_th * w**2 * P_eff / (4.0 * np.pi * r_sensor)
+        B_spec = E_spec / C_LIGHT
 
     # --- time domain via inverse FFT (real signal) -----------------------
     df = f[1] - f[0]
     n_t = 2 * (n_freq - 1)
-    E_t = np.fft.irfft(E_spec, n=n_t) * (n_freq - 1) * 2.0 * df
+    norm_ifft = (n_freq - 1) * 2.0 * df
+    E_t = np.fft.irfft(E_spec, n=n_t) * norm_ifft
     t = np.arange(n_t) / (n_t * df)
-    B_t = E_t / C_LIGHT
+    B_t = (np.fft.irfft(B_spec, n=n_t) * norm_ifft
+           if include_near_field else E_t / C_LIGHT)
 
     # --- radiated energy: Larmor integrated over the source spectrum -----
-    # dU/dw = mu0 w^4 |P(w)|^2 / (6 pi c)  (one-sided)
-    dUdw = MU_0 * w**4 * np.abs(P) ** 2 / (6.0 * np.pi * C_LIGHT)
+    # Over the upper half-space (with ground_plane=True) radiated energy is
+    # half of the 4 pi integral of the 2x image field = 2x free-space energy.
+    half_space = 0.5 if ground_plane else 1.0
+    dUdw = half_space * MU_0 * w**4 * np.abs(P_eff) ** 2 / (6.0 * np.pi**2 * C_LIGHT)
     U = float(trapezoid(dUdw, w))
 
     return EMPResult(
@@ -407,13 +502,16 @@ def simulate_emp(exp: ExpansionResult,
         diagnostics={
             "t_transition": t0, "n_sources": len(sources),
             "closure": closure, "coherent": coherent,
+            "include_near_field": include_near_field,
+            "ground_plane": ground_plane,
+            "apply_plasma_cutoff": apply_plasma_cutoff,
             "separation_factor": separation_factor,
             "omega_peak": float(sources[0].omega),
             "f_pe_transition": exp.transition["f_pe"],
             "dipole_moments": np.array([s.p0 for s in sources]),
             "omegas": np.array([s.omega for s in sources]),
             "gammas": np.array([s.gamma for s in sources]),
-            "P_spec": P,
+            "P_spec": P_eff,
         },
     )
 
@@ -467,7 +565,8 @@ def emission_at_frequency(exp: ExpansionResult, f_Hz: float,
                           theta_deg: float = 90.0,
                           separation_factor: float = 1.0,
                           closure: str = "debye",
-                          bandwidth_fraction: float = 0.1) -> dict:
+                          bandwidth_fraction: float = 0.1,
+                          ground_plane: bool = False) -> dict:
     """Field a narrowband antenna at `f_Hz` would see.
 
     Only the part of the plume with omega_pe ~ 2 pi f radiates into that band
@@ -495,23 +594,26 @@ def emission_at_frequency(exp: ExpansionResult, f_Hz: float,
                                closure=closure, m_ion=exp.material.m_atom,
                                v_drift=float(np.hypot(exp.v_r[k], exp.v_z[k])))
     w0 = cs.omega
-    fld = dipole_field(cs.p0, w0, r_sensor, theta_deg)
+    image_factor = 2.0 if ground_plane else 1.0
+    fld = dipole_field(image_factor * cs.p0, w0, r_sensor, theta_deg)
 
     # Fraction of the pulse energy that falls inside the antenna band.  The
-    # emission is a damped oscillation of half-width gamma (rad/s), i.e. a
-    # Lorentzian of FWHM gamma/pi in Hz; an antenna of bandwidth bw collects
-    # the Lorentzian integral over that band.
+    # emission is a damped oscillation of angular HWHM gamma (rad/s), i.e. a
+    # Lorentzian of HWHM gamma/(2 pi) in Hz (FWHM gamma/pi); integrating over
+    # [f0 - bw/2, f0 + bw/2] gives (2/pi) arctan((bw/2) / (gamma/(2 pi)))
+    # = (2/pi) arctan(pi * bw / gamma).
     bw = bandwidth_fraction * f_Hz
     q_factor = w0 / (2.0 * cs.gamma) if cs.gamma > 0 else np.inf
     frac = float(min(1.0, (2.0 / np.pi)
-                     * np.arctan(np.pi * bw / max(cs.gamma / np.pi, 1e-30))))
+                     * np.arctan(np.pi * bw / max(cs.gamma, 1e-30))))
     return {
         "f": f_Hz, "n_resonant": n_res, "reached": True,
         "t": float(exp.t[k]), "index": k,
         "n_e": float(n_e[k]), "T_eV": float(exp.T_eV[k]),
         "R_r": float(Rr), "R_z": float(Rz),
         "lambda_De": cs.lambda_De, "Q_separated": cs.Q,
-        "delta": cs.delta, "p0": cs.p0,
+        "delta": cs.delta, "p0": image_factor * cs.p0,
+        "ground_plane": ground_plane,
         "omega": w0, "gamma": cs.gamma, "Q_factor": q_factor,
         "E_peak": fld["E"], "E_far_field_only": fld["far_field_only_E"],
         "E_in_band": fld["E"] * np.sqrt(frac), "band_fraction": frac,

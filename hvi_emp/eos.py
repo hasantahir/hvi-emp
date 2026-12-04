@@ -160,12 +160,26 @@ def compression_limit_velocity(mat: Material) -> float:
     return mat.c0 / (1.0 - mat.s)
 
 
-def hugoniot_state(mat: Material, up: float, warn: bool = True) -> dict:
+def hugoniot_state(mat: Material, up: float, warn: bool = True,
+                   eos_model: str = "linear") -> dict:
     """Full shocked state for particle velocity `up` [m/s].
+
+    Parameters
+    ----------
+    eos_model : {"linear", "tillotson", "auto"}
+        * ``"linear"`` (default): empirical linear ``Us = c0 + s * up``.
+        * ``"tillotson"``: exact Rankine-Hugoniot on the Tillotson (1962) EOS;
+          raises ``KeyError`` if ``mat`` has no registered Tillotson constants.
+        * ``"auto"``: use Tillotson when verified constants exist for ``mat``,
+          otherwise fall back to ``"linear"``.
 
     Returns dict with ``up, Us, P, rho, V, E`` in SI (E = specific internal
     energy jump = up^2/2).
     """
+    teos = _resolve_tillotson(mat, eos_model)
+    if teos is not None:
+        return teos.hugoniot_state(up)
+
     if up <= 0:
         return {"up": 0.0, "Us": mat.c0, "P": 0.0, "rho": mat.rho0,
                 "V": mat.V0, "E": 0.0}
@@ -184,8 +198,12 @@ def hugoniot_state(mat: Material, up: float, warn: bool = True) -> dict:
             "E": 0.5 * up * up}
 
 
-def particle_velocity_from_pressure(mat: Material, P: float) -> float:
-    """Invert P = rho0 (c0 + s up) up for up [m/s]."""
+def particle_velocity_from_pressure(mat: Material, P: float,
+                                    eos_model: str = "linear") -> float:
+    """Invert Hugoniot P(up) = P for up [m/s]."""
+    teos = _resolve_tillotson(mat, eos_model)
+    if teos is not None:
+        return teos.particle_velocity_from_pressure(P)
     if P <= 0:
         return 0.0
     a, b = mat.rho0 * mat.s, mat.rho0 * mat.c0
@@ -224,18 +242,41 @@ class ImpactState:
 
 
 def impedance_match(projectile: Material, target: Material,
-                    v_impact: float, warn: bool = True) -> ImpactState:
+                    v_impact: float, warn: bool = True,
+                    eos_model: str = "linear") -> ImpactState:
     """Planar impact approximation for a normal impact.
 
-    Continuity of pressure and velocity at the interface gives a quadratic in
-    the target particle velocity u:
+    For ``eos_model="linear"``, solves the analytic quadratic in target
+    particle velocity ``u``:
 
         (rho0t st - rho0p sp) u^2
         + (rho0t c0t + 2 rho0p sp v + rho0p c0p) u
         - (rho0p sp v^2 + rho0p c0p v) = 0
+
+    For nonlinear EOS models (``"tillotson"`` or ``"auto"`` when either
+    material uses Tillotson), solves ``P_target(u) = P_projectile(v - u)``
+    directly via bracketed root finding on ``(0, v)``.
     """
     if v_impact <= 0:
         raise ValueError("v_impact must be positive")
+    t_proj = _resolve_tillotson(projectile, eos_model)
+    t_tgt = _resolve_tillotson(target, eos_model)
+    if t_proj is not None or t_tgt is not None:
+        def _dp(u_try):
+            pt = hugoniot_state(target, u_try, warn=False,
+                                eos_model=eos_model)["P"]
+            pp = hugoniot_state(projectile, v_impact - u_try, warn=False,
+                                eos_model=eos_model)["P"]
+            return pt - pp
+
+        u = float(brentq(_dp, 1e-12 * v_impact, (1.0 - 1e-12) * v_impact,
+                         rtol=1e-11, maxiter=200))
+        tgt = hugoniot_state(target, u, warn=warn, eos_model=eos_model)
+        prj = hugoniot_state(projectile, v_impact - u, warn=warn,
+                             eos_model=eos_model)
+        P = 0.5 * (tgt["P"] + prj["P"])
+        return ImpactState(v_impact, u, v_impact - u, P, tgt, prj)
+
     rp, rt = projectile.rho0, target.rho0
     cp, ct = projectile.c0, target.c0
     sp, st = projectile.s, target.s
@@ -267,7 +308,8 @@ def impedance_match(projectile: Material, target: Material,
 # Release and waste heat
 # ---------------------------------------------------------------------------
 
-def release_state(mat: Material, up: float, warn: bool = True) -> dict:
+def release_state(mat: Material, up: float, warn: bool = True,
+                  eos_model: str = "linear") -> dict:
     """Isentropic release from the Hugoniot state at `up`.
 
     Returns
@@ -279,6 +321,10 @@ def release_state(mat: Material, up: float, warn: bool = True) -> dict:
         ``vaporised``       : True if the adiabat passed the spinodal
         ``P_shock``, ``V_shock``, ``E_shock``
     """
+    teos = _resolve_tillotson(mat, eos_model)
+    if teos is not None:
+        return teos.release_state(up)
+
     st = hugoniot_state(mat, up, warn=warn)
     V_H, E_H = st["V"], st["E"]
     dE_H = E_H - cold_energy(mat, V_H)
@@ -318,23 +364,29 @@ def release_state(mat: Material, up: float, warn: bool = True) -> dict:
     }
 
 
-def residual_energy(mat: Material, up: float, warn: bool = True) -> float:
+def residual_energy(mat: Material, up: float, warn: bool = True,
+                    eos_model: str = "linear") -> float:
     """Waste heat [J/kg] left in the material after shock and release."""
-    return release_state(mat, up, warn=warn)["E_residual"]
+    return release_state(mat, up, warn=warn, eos_model=eos_model)["E_residual"]
 
 
-def residual_energy_from_pressure(mat: Material, P: float) -> float:
+def residual_energy_from_pressure(mat: Material, P: float,
+                                  eos_model: str = "linear") -> float:
     """Waste heat [J/kg] for a given peak shock pressure [Pa]."""
-    return residual_energy(mat, particle_velocity_from_pressure(mat, P),
-                           warn=False)
+    return residual_energy(
+        mat, particle_velocity_from_pressure(mat, P, eos_model=eos_model),
+        warn=False, eos_model=eos_model)
 
 
-def max_admissible_pressure(mat: Material) -> float:
-    """Highest shock pressure [Pa] the linear Us-Up fit can represent.
+def max_admissible_pressure(mat: Material, eos_model: str = "linear") -> float:
+    """Highest shock pressure [Pa] the EOS can represent.
 
-    Finite only for ``s < 1`` materials, where the fit reaches infinite
-    compression at ``up = c0/(1-s)`` (see `compression_limit_velocity`).
+    Finite only for ``s < 1`` materials under the linear Us-Up fit, where the
+    fit reaches infinite compression at ``up = c0/(1-s)``. Tillotson has a
+    finite compression ratio at arbitrarily high pressure.
     """
+    if _resolve_tillotson(mat, eos_model) is not None:
+        return np.inf
     lim = compression_limit_velocity(mat)
     if not np.isfinite(lim):
         return np.inf
@@ -343,24 +395,23 @@ def max_admissible_pressure(mat: Material) -> float:
 
 
 def pressure_for_residual_energy(mat: Material, E_target: float,
-                                 P_lo: float = 1e6, P_hi: float = 5e13
-                                 ) -> float:
+                                 P_lo: float = 1e6, P_hi: float = 5e13,
+                                 eos_model: str = "linear") -> float:
     """Shock pressure [Pa] whose release leaves waste heat `E_target`.
 
     Returns ``inf`` if the target energy is not reachable within the validity
-    of the linear Us-Up fit -- which for ``s < 1`` materials can happen well
-    below the nominal search ceiling, because the fit runs into its
-    compression limit first.
+    of the EOS.
     """
     if E_target <= 0:
         return 0.0
 
-    P_hi = min(P_hi, max_admissible_pressure(mat))
+    P_hi = min(P_hi, max_admissible_pressure(mat, eos_model=eos_model))
     if P_hi <= P_lo:
         return np.inf
 
     def f(P):
-        return residual_energy_from_pressure(mat, P) - E_target
+        return residual_energy_from_pressure(
+            mat, P, eos_model=eos_model) - E_target
 
     if f(P_lo) > 0:
         return P_lo
@@ -374,7 +425,7 @@ def pressure_for_residual_energy(mat: Material, E_target: float,
 # ---------------------------------------------------------------------------
 
 @lru_cache(maxsize=64)
-def phase_thresholds(mat: Material) -> dict:
+def phase_thresholds(mat: Material, eos_model: str = "linear") -> dict:
     """Specific-energy thresholds [J/kg] and the shock pressures reaching them.
 
     ``E_melt``  : cold solid -> fully molten at Tm
@@ -391,21 +442,23 @@ def phase_thresholds(mat: Material) -> dict:
         "E_boil": E_boil,
         "E_vap": E_vap,
         "E_subl": mat.E_sublimation,
-        "P_melt": pressure_for_residual_energy(mat, E_melt),
-        "P_boil": pressure_for_residual_energy(mat, E_boil),
-        "P_vap": pressure_for_residual_energy(mat, E_vap),
-        "P_subl": pressure_for_residual_energy(mat, mat.E_sublimation),
+        "P_melt": pressure_for_residual_energy(mat, E_melt, eos_model=eos_model),
+        "P_boil": pressure_for_residual_energy(mat, E_boil, eos_model=eos_model),
+        "P_vap": pressure_for_residual_energy(mat, E_vap, eos_model=eos_model),
+        "P_subl": pressure_for_residual_energy(mat, mat.E_sublimation,
+                                               eos_model=eos_model),
     }
 
 
-def vapour_fraction(mat: Material, E_residual: float) -> float:
+def vapour_fraction(mat: Material, E_residual: float,
+                    eos_model: str = "linear") -> float:
     """Mass fraction vaporised on release, from the waste heat [0, 1].
 
     Lever rule in the two-phase region: below E_boil nothing vaporises, above
     E_vap everything does, and in between the vapour fraction is the excess
     energy divided by the latent heat.
     """
-    th = phase_thresholds(mat)
+    th = phase_thresholds(mat, eos_model=eos_model)
     if E_residual <= th["E_boil"]:
         return 0.0
     if E_residual >= th["E_vap"]:
@@ -413,9 +466,10 @@ def vapour_fraction(mat: Material, E_residual: float) -> float:
     return float((E_residual - th["E_boil"]) / mat.L_vap)
 
 
-def melt_fraction(mat: Material, E_residual: float) -> float:
+def melt_fraction(mat: Material, E_residual: float,
+                  eos_model: str = "linear") -> float:
     """Mass fraction melted on release [0, 1] (0 below solidus)."""
-    th = phase_thresholds(mat)
+    th = phase_thresholds(mat, eos_model=eos_model)
     E_solidus = mat.cv_solid * (mat.T_melt - 298.0)
     if E_residual <= E_solidus:
         return 0.0
@@ -424,8 +478,381 @@ def melt_fraction(mat: Material, E_residual: float) -> float:
     return float((E_residual - E_solidus) / mat.L_fusion)
 
 
+# ---------------------------------------------------------------------------
+# Tillotson EOS (1962) & Tabular EOS (ANEOS/SESAME-compatible interface)
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class TillotsonParams:
+    """Verified Tillotson (1962) equation-of-state parameters (SI).
+
+    Covers four thermodynamic regimes: compressed solid (rho >= rho0),
+    expanded cold condensed (rho < rho0, E <= E_iv), expanded hot vapour
+    (rho < rho0, E >= E_cv), and the two-phase transition blend
+    (E_iv < E < E_cv). Unlike the linear Us-Up fit, the Tillotson Hugoniot
+    naturally curves at high velocity and approaches a finite strong-shock
+    compression limit eta_max = 1 + 2/a.
+    """
+    rho0: float       # kg/m^3
+    a: float          # -, high-energy Gruneisen asymptote
+    b: float          # -, low-energy Gruneisen increment (Gamma0 = a + b)
+    A: float          # Pa, bulk modulus rho0 * c0^2
+    B: float          # Pa, quadratic compression modulus
+    E0: float         # J/kg, energy scale
+    alpha: float      # -, expanded vapour Gaussian decay
+    beta: float       # -, expanded vapour exponential decay
+    E_iv: float       # J/kg, incipient vaporisation energy
+    E_cv: float       # J/kg, complete vaporisation energy
+    source: str = ""
+
+    @property
+    def V0(self) -> float:
+        return 1.0 / self.rho0
+
+
+#: Verified Tillotson parameter sets from Tillotson (1962) GA-3216 /
+#: Melosh (1989) Impact Cratering Table AII.3. Tungsten is deliberately
+#: omitted until a primary-source set is supplied via `register_tillotson`.
+TILLOTSON_LIBRARY: dict[str, TillotsonParams] = {
+    "al": TillotsonParams(
+        rho0=2700.0, a=0.5, b=1.63, A=75.2e9, B=65.0e9, E0=5.0e6,
+        alpha=5.0, beta=5.0, E_iv=3.0e6, E_cv=13.9e6,
+        source="Tillotson (1962) GA-3216; Melosh (1989) Table AII.3",
+    ),
+    "fe": TillotsonParams(
+        rho0=7860.0, a=0.5, b=1.5, A=128.0e9, B=105.0e9, E0=9.5e6,
+        alpha=5.0, beta=5.0, E_iv=2.4e6, E_cv=8.67e6,
+        source="Tillotson (1962) GA-3216; Melosh (1989) Table AII.3",
+    ),
+    "cu": TillotsonParams(
+        rho0=8930.0, a=0.5, b=1.5, A=139.0e9, B=110.0e9, E0=32.5e6,
+        alpha=5.0, beta=5.0, E_iv=2.0e6, E_cv=7.0e6,
+        source="Tillotson (1962) GA-3216; Melosh (1989) Table AII.3",
+    ),
+}
+
+
+def register_tillotson(name: str, params: TillotsonParams) -> None:
+    """Register a verified Tillotson parameter set for material `name`."""
+    TILLOTSON_LIBRARY[name.lower()] = params
+    phase_thresholds.cache_clear()
+
+
+def get_tillotson(mat_or_name: Material | str) -> TillotsonParams | None:
+    """Look up verified Tillotson parameters, or None if unavailable."""
+    key = (mat_or_name.name if isinstance(mat_or_name, Material)
+           else str(mat_or_name)).lower()
+    return TILLOTSON_LIBRARY.get(key)
+
+
+class TillotsonEOS:
+    """Exact Hugoniot and isentropic-release solver for the Tillotson EOS."""
+
+    def __init__(self, params: TillotsonParams):
+        self.p = params
+
+    def _p_condensed(self, rho: float, E: float) -> float:
+        p = self.p
+        eta = rho / p.rho0
+        mu = eta - 1.0
+        denom = max(E / max(p.E0 * eta * eta, 1e-30) + 1.0, 1e-30)
+        return float((p.a + p.b / denom) * rho * E + p.A * mu + p.B * mu * mu)
+
+    def _p_expanded(self, rho: float, E: float) -> float:
+        p = self.p
+        eta = max(rho / p.rho0, 1e-12)
+        mu = eta - 1.0
+        inv_eta_m1 = max(1.0 / eta - 1.0, 0.0)
+        denom = max(E / max(p.E0 * eta * eta, 1e-30) + 1.0, 1e-30)
+        e_alpha = np.exp(-min(p.alpha * inv_eta_m1 * inv_eta_m1, 700.0))
+        e_beta = np.exp(-min(p.beta * inv_eta_m1, 700.0))
+        return float(p.a * rho * E
+                     + (p.b * rho * E / denom + p.A * mu * e_beta) * e_alpha)
+
+    def pressure(self, rho: float, E: float) -> float:
+        """Tillotson pressure P(rho, E) [Pa] across all four regions."""
+        p = self.p
+        if rho <= 0.0:
+            return 0.0
+        if rho >= p.rho0 or E <= p.E_iv:
+            return self._p_condensed(rho, E)
+        if E >= p.E_cv:
+            return self._p_expanded(rho, E)
+        pc = self._p_condensed(rho, E)
+        pe = self._p_expanded(rho, E)
+        w = (E - p.E_iv) / (p.E_cv - p.E_iv)
+        return float((1.0 - w) * pc + w * pe)
+
+    @property
+    def spinodal_volume(self) -> float:
+        """Cold-branch mechanical spinodal V_sp = V0 / max(1 - A/(2B), 0.2)."""
+        p = self.p
+        eta_sp = max(1.0 - p.A / (2.0 * p.B), 0.2) if p.B > 0 else 0.5
+        return float(p.V0 / eta_sp)
+
+    def _hugoniot_at_eta(self, eta: float) -> dict:
+        """Closed-form Rankine-Hugoniot state at compression ratio eta > 1."""
+        p = self.p
+        mu = eta - 1.0
+        if mu <= 0.0:
+            c0 = np.sqrt(p.A / p.rho0)
+            return {"up": 0.0, "Us": float(c0), "P": 0.0, "rho": p.rho0,
+                    "V": p.V0, "E": 0.0}
+        E_s = p.E0 * eta * eta
+        P_cold = p.A * mu + p.B * mu * mu
+        E_cold_term = 0.5 * mu * P_cold / (p.rho0 * eta)
+
+        # (1 - a*mu/2) E^2 + [(1 - (a+b)*mu/2) E_s - E_cold_term] E - E_s*E_cold_term = 0
+        c2 = 1.0 - 0.5 * p.a * mu
+        if c2 <= 0.0:
+            raise ValueError(f"compression eta={eta} exceeds Tillotson limit "
+                             f"1 + 2/a = {1.0 + 2.0/p.a:.3f}")
+        c1 = (1.0 - 0.5 * (p.a + p.b) * mu) * E_s - E_cold_term
+        c0 = -E_s * E_cold_term
+        disc = max(c1 * c1 - 4.0 * c2 * c0, 0.0)
+        E_H = float((-c1 + np.sqrt(disc)) / (2.0 * c2))
+        rho = p.rho0 * eta
+        P_H = self._p_condensed(rho, E_H)
+        up = float(np.sqrt(max(2.0 * E_H, 0.0)))
+        Us = float(up * eta / mu)
+        return {"up": up, "Us": Us, "P": P_H, "rho": rho,
+                "V": 1.0 / rho, "E": E_H}
+
+    def hugoniot_state(self, up: float) -> dict:
+        """Exact Tillotson Rankine-Hugoniot state for particle velocity `up`."""
+        p = self.p
+        if up <= 0.0:
+            return self._hugoniot_at_eta(1.0)
+        eta_max = 1.0 + 2.0 / p.a
+        hi = 1.0 + 1e-4
+        while hi < eta_max - 1e-9:
+            if self._hugoniot_at_eta(hi)["up"] >= up:
+                break
+            hi = min(1.0 + (hi - 1.0) * 1.5, eta_max - 1e-10)
+            if hi >= eta_max - 1e-9:
+                hi = eta_max * (1.0 - 1e-12)
+                break
+        lo = 1.0 + 1e-12
+        eta = float(brentq(lambda x: self._hugoniot_at_eta(x)["up"] - up,
+                           lo, hi, rtol=1e-11, maxiter=200))
+        return self._hugoniot_at_eta(eta)
+
+    def particle_velocity_from_pressure(self, P: float) -> float:
+        """Invert Tillotson Hugoniot P(up) = P for up [m/s]."""
+        if P <= 0.0:
+            return 0.0
+        eta_max = 1.0 + 2.0 / self.p.a
+        hi = 1.0 + 1e-4
+        while hi < eta_max - 1e-9:
+            if self._hugoniot_at_eta(hi)["P"] >= P:
+                break
+            hi = min(1.0 + (hi - 1.0) * 1.5, eta_max - 1e-10)
+            if hi >= eta_max - 1e-9:
+                hi = eta_max * (1.0 - 1e-12)
+                break
+        eta = float(brentq(lambda x: self._hugoniot_at_eta(x)["P"] - P,
+                           1.0 + 1e-12, hi, rtol=1e-11, maxiter=200))
+        return self._hugoniot_at_eta(eta)["up"]
+
+    def release_state(self, up: float) -> dict:
+        """Exact isentropic release ODE dE/dV = -P(1/V, E) on Tillotson."""
+        from scipy.integrate import solve_ivp
+
+        st = self.hugoniot_state(up)
+        V_H, E_H = st["V"], st["E"]
+        V_sp = self.spinodal_volume
+        if up <= 0.0 or V_H >= V_sp:
+            return {
+                "E_thermal_shock": 0.0, "E_residual": 0.0,
+                "V_end": self.p.V0, "V_spinodal": V_sp,
+                "vaporised": False, "P_shock": 0.0,
+                "V_shock": self.p.V0, "E_shock": 0.0, "up": 0.0,
+            }
+
+        def rhs(V, y):
+            E_val = max(float(y[0]), 0.0)
+            return [-self.pressure(1.0 / V, E_val)]
+
+        def p_zero(V, y):
+            return self.pressure(1.0 / V, max(float(y[0]), 0.0))
+
+        p_zero.terminal = True
+        p_zero.direction = -1
+
+        sol = solve_ivp(rhs, (V_H, V_sp), [E_H], events=p_zero,
+                        method="RK45", rtol=1e-7, atol=1e-3,
+                        max_step=(V_sp - V_H) / 20.0)
+        if sol.t_events[0].size > 0:
+            V_end = float(sol.t_events[0][0])
+            E_end = float(max(sol.y_events[0][0][0], 0.0))
+            vaporised = False
+        else:
+            V_end = float(sol.t[-1])
+            E_end = float(max(sol.y[0, -1], 0.0))
+            vaporised = True
+
+        # Cold energy along the condensed branch (integral of -P_c(1/V, 0) dV)
+        # is zero at V0; subtract cold compression energy at V_H for diagnostics.
+        eta_H = self.p.rho0 / st["rho"]  # V_H / V0
+        return {
+            "E_thermal_shock": E_H,
+            "E_residual": E_end,
+            "V_end": V_end,
+            "V_spinodal": V_sp,
+            "vaporised": vaporised,
+            "P_shock": st["P"],
+            "V_shock": V_H,
+            "E_shock": E_H,
+            "up": up,
+            "eos": "tillotson",
+        }
+
+
+class TabularEOS:
+    """SESAME / ANEOS / FEOS-compatible tabular equation of state P(rho, E).
+
+    Takes a rectilinear grid of mass densities ``rho_grid`` [kg/m^3], specific
+    internal energies ``E_grid`` [J/kg], and pressures ``P_table`` [Pa] of
+    shape ``(len(rho_grid), len(E_grid))`` (plus optional ``T_table`` [K]).
+    Solves the Rankine-Hugoniot jump conditions and isentropic release ODE
+    directly on the bilinear interpolant of the table.
+    """
+
+    def __init__(self, rho0: float, rho_grid: np.ndarray, E_grid: np.ndarray,
+                 P_table: np.ndarray, T_table: np.ndarray | None = None,
+                 V_spinodal: float | None = None, name: str = "tabular"):
+        from scipy.interpolate import RegularGridInterpolator
+
+        self.name = name
+        self.rho0 = float(rho0)
+        self.V0 = 1.0 / self.rho0
+        self.rho_grid = np.asarray(rho_grid, dtype=float)
+        self.E_grid = np.asarray(E_grid, dtype=float)
+        self.P_table = np.asarray(P_table, dtype=float)
+        if self.P_table.shape != (len(self.rho_grid), len(self.E_grid)):
+            raise ValueError("P_table shape must match (len(rho_grid), len(E_grid))")
+        self._p_interp = RegularGridInterpolator(
+            (self.rho_grid, self.E_grid), self.P_table,
+            bounds_error=False, fill_value=None)
+        self._t_interp = (
+            RegularGridInterpolator(
+                (self.rho_grid, self.E_grid), np.asarray(T_table, dtype=float),
+                bounds_error=False, fill_value=None)
+            if T_table is not None else None
+        )
+        self.spinodal_volume = (float(V_spinodal) if V_spinodal is not None
+                                else 2.2 * self.V0)
+
+    def pressure(self, rho: float, E: float) -> float:
+        r = float(np.clip(rho, self.rho_grid[0], self.rho_grid[-1]))
+        e = float(np.clip(E, self.E_grid[0], self.E_grid[-1]))
+        return float(self._p_interp((r, e)))
+
+    def temperature(self, rho: float, E: float) -> float:
+        if self._t_interp is None:
+            raise ValueError(f"{self.name}: no temperature table supplied")
+        r = float(np.clip(rho, self.rho_grid[0], self.rho_grid[-1]))
+        e = float(np.clip(E, self.E_grid[0], self.E_grid[-1]))
+        return float(self._t_interp((r, e)))
+
+    def _hugoniot_at_rho(self, rho: float) -> dict:
+        if rho <= self.rho0:
+            return {"up": 0.0, "Us": 0.0, "P": 0.0, "rho": self.rho0,
+                    "V": self.V0, "E": 0.0}
+        dV = self.V0 - 1.0 / rho
+
+        def resid(E):
+            return E - 0.5 * self.pressure(rho, E) * dV
+
+        e_lo, e_hi = max(float(self.E_grid[0]), 0.0), float(self.E_grid[-1])
+        f_lo, f_hi = resid(e_lo), resid(e_hi)
+        if f_lo * f_hi > 0.0:
+            raise ValueError(
+                f"{self.name}: Hugoniot energy at rho={rho:.2f} lies outside "
+                f"E_grid [{e_lo:.2e}, {e_hi:.2e}]")
+        E_H = float(brentq(resid, e_lo, e_hi, rtol=1e-9, maxiter=200))
+        P_H = self.pressure(rho, E_H)
+        up = float(np.sqrt(max(2.0 * E_H, 0.0)))
+        Us = float(up * rho / (rho - self.rho0))
+        return {"up": up, "Us": Us, "P": P_H, "rho": rho,
+                "V": 1.0 / rho, "E": E_H}
+
+    def hugoniot_state(self, up: float) -> dict:
+        if up <= 0.0:
+            return self._hugoniot_at_rho(self.rho0)
+        r_max = float(self.rho_grid[-1])
+        r_lo = self.rho0 * (1.0 + 1e-6)
+        r_hi = min(self.rho0 * 1.02, r_max)
+        while r_hi <= r_max:
+            st = self._hugoniot_at_rho(r_hi)
+            if st["up"] >= up:
+                break
+            r_lo = r_hi
+            if r_hi >= r_max:
+                raise ValueError(
+                    f"{self.name}: up={up:.1f} m/s exceeds table maximum "
+                    f"({st['up']:.1f} m/s at rho={r_max:.1f})")
+            r_hi = min(self.rho0 + (r_hi - self.rho0) * 1.4, r_max)
+        rho = float(brentq(lambda r: self._hugoniot_at_rho(r)["up"] - up,
+                           r_lo, r_hi, rtol=1e-9, maxiter=200))
+        return self._hugoniot_at_rho(rho)
+
+    def release_state(self, up: float) -> dict:
+        from scipy.integrate import solve_ivp
+
+        st = self.hugoniot_state(up)
+        V_H, E_H = st["V"], st["E"]
+        V_sp = self.spinodal_volume
+
+        def rhs(V, y):
+            return [-self.pressure(1.0 / V, max(float(y[0]), 0.0))]
+
+        def p_zero(V, y):
+            return self.pressure(1.0 / V, max(float(y[0]), 0.0))
+
+        p_zero.terminal = True
+        p_zero.direction = -1
+        sol = solve_ivp(rhs, (V_H, V_sp), [E_H], events=p_zero,
+                        method="RK45", rtol=1e-6, atol=1e-2)
+        if sol.t_events[0].size > 0:
+            V_end = float(sol.t_events[0][0])
+            E_end = float(max(sol.y_events[0][0][0], 0.0))
+            vaporised = False
+        else:
+            V_end = float(sol.t[-1])
+            E_end = float(max(sol.y[0, -1], 0.0))
+            vaporised = True
+        return {
+            "E_thermal_shock": E_H, "E_residual": E_end,
+            "V_end": V_end, "V_spinodal": V_sp, "vaporised": vaporised,
+            "P_shock": st["P"], "V_shock": V_H, "E_shock": E_H,
+            "up": up, "eos": self.name,
+        }
+
+
+def _resolve_tillotson(mat: Material, eos_model: str) -> TillotsonEOS | None:
+    """Resolve `eos_model` into a `TillotsonEOS` or None (for linear Us-Up)."""
+    if eos_model == "linear":
+        return None
+    if eos_model in ("tillotson", "auto"):
+        tp = get_tillotson(mat)
+        if tp is not None:
+            return TillotsonEOS(tp)
+        if eos_model == "tillotson":
+            raise KeyError(
+                f"No verified Tillotson EOS registered for {mat.name!r}. "
+                f"Registered: {sorted(TILLOTSON_LIBRARY)}. Supply one with "
+                "eos.register_tillotson(...) or use eos_model='auto'.")
+        return None
+    raise ValueError(
+        f"unknown eos_model {eos_model!r}; expected 'linear', 'tillotson', "
+        "or 'auto'")
+
+
 __all__ = [
-    "ImpactState", "vinet_params", "cold_pressure", "cold_energy",
+    "ImpactState", "TillotsonParams", "TillotsonEOS", "TabularEOS",
+    "TILLOTSON_LIBRARY", "register_tillotson", "get_tillotson",
+    "vinet_params", "cold_pressure", "cold_energy",
     "compression_limit_velocity", "max_admissible_pressure",
     "cohesive_energy_vinet", "spinodal_volume", "hugoniot_state",
     "hugoniot_P_of_V", "particle_velocity_from_pressure", "impedance_match",

@@ -65,9 +65,9 @@ from scipy.integrate import solve_ivp
 
 from .constants import E_CHARGE, EV, K_B
 from .impact import ImpactResult
-from .ionization import (collision_frequency_ei, coupling_parameter,
-                         debye_length, get_table, plasma_frequency,
-                         recombination_time)
+from .ionization import (collision_frequency_ei, collision_frequency_en,
+                         coupling_parameter, debye_length, get_table,
+                         plasma_frequency, recombination_time)
 from .radiation import cooling_rate
 from .materials import Material
 
@@ -201,6 +201,8 @@ def simulate_expansion(impact: ImpactResult,
                        aspect0: float = 0.5,
                        include_bulk_drift: bool = True,
                        radiative_cooling: bool = True,
+                       include_neutral_collisions: bool = False,
+                       sigma_en: float = 1.0e-19,
                        rtol: float = 1e-8,
                        atol: float = 1e-14) -> ExpansionResult:
     """Integrate the plume from the Stage-1 initial condition.
@@ -259,15 +261,30 @@ def simulate_expansion(impact: ImpactResult,
         the expansion time at formation and diverges from there -- but the
         term is cheap and its absence was a documented gap. Set False to
         recover the strictly adiabatic result.
+    include_neutral_collisions : bool
+        Include electron-neutral momentum-transfer collisions ``nu_en`` in the
+        collisional-to-kinetic transition criterion ``(nu_ei + nu_en) = w_pe``.
+        Important for weakly ionised plumes (Zbar << 1). Default False to
+        preserve legacy transition diagnostics; ``nu_en`` is always recorded
+        in ``diagnostics["nu_en"]``.
+    sigma_en : float
+        Electron-neutral momentum-transfer cross-section [m^2], default
+        ``1e-19`` m^2 (10 A^2).
     """
     mat = impact.material_mix
-    if impact.m_vapour <= 0:
+    m_plume = impact.m_plasma if impact.m_plasma > 0 else impact.m_vapour
+    if m_plume <= 0:
         raise ValueError(
             "No vapour produced by this impact -- Stage 2 has nothing to "
             "expand. Increase the impact velocity or check the materials.")
 
     table = get_table(mat)
-    N_heavy = impact.m_vapour / mat.m_atom
+    # Stage 1 computes r_plume0, T0, Z0 and u0 for the superheated plasma
+    # component (`m_plasma`), excluding cold two-phase condensate. Using
+    # `m_vapour` here manufactured (m_vapour / m_plasma)x excess mass, charge
+    # and internal energy across the Stage 1 -> Stage 2 handoff.
+    N_heavy = m_plume / mat.m_atom
+    chi_eV = mat.E_ion[0] / EV if len(mat.E_ion) else 6.0
     R0 = impact.r_plume0
     Rz0 = aspect0 * R0
     st0 = impact.plasma
@@ -297,7 +314,8 @@ def simulate_expansion(impact: ImpactResult,
             # ~50x slower than expansion -- but it is cheap and it makes the
             # model correct at parameters where it would not be.
             L = cooling_rate(nh, T * K_B / EV, Z,
-                             length=min(Rr, Rz), A=mat.A)["total"]
+                             length=min(Rr, Rz), A=mat.A,
+                             chi_eV=chi_eV)["total"]
             du -= L / nh
         return [vr, vz, P / (rho * Rr), P / (rho * Rz), du, v_cm]
 
@@ -354,6 +372,9 @@ def simulate_expansion(impact: ImpactResult,
     w_pe = np.array([plasma_frequency(x) for x in n_e])
     nu = np.array([collision_frequency_ei(a, b, max(c, 1.0))
                    for a, b, c in zip(n_e, T_eV, Zbar)])
+    nu_en = np.array([collision_frequency_en(nh, z0, te, sigma_en)
+                      for nh, z0, te in zip(nh_pk, Z_sh[:, 0], T_eV)])
+    nu_eff = nu + nu_en if include_neutral_collisions else nu
     lam = np.array([debye_length(a, b) for a, b in zip(n_e, T_eV)])
     Gam = np.array([coupling_parameter(a, b) for a, b in zip(n_e, T_eV)])
 
@@ -371,7 +392,7 @@ def simulate_expansion(impact: ImpactResult,
             "shell_density_weight": w_shell,
         }
 
-    transition = _find_transition(t, nu, w_pe, Rr, Rz, n_e, nh_pk, T_eV,
+    transition = _find_transition(t, nu_eff, w_pe, Rr, Rz, n_e, nh_pk, T_eV,
                                   Zbar, lam, vr, vz, v_cm)
 
     return ExpansionResult(
@@ -385,6 +406,8 @@ def simulate_expansion(impact: ImpactResult,
         diagnostics={
             "u": u, "u0": u0, "R0": R0, "v_cm": v_cm, "aspect0": aspect0,
             "tau_exp": tau_exp_arr,
+            "nu_en": nu_en,
+            "include_neutral_collisions": include_neutral_collisions,
             "energy": _energy_check(vr, vz, u, mat, N_heavy),
         },
     )

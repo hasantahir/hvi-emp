@@ -239,8 +239,8 @@ for name in ["Al", "W"]:
     # check that follows.
     note(f"IonisationTable worst-case over the whole grid  [{name}]",
          f"abs {worst_abs:.4f} at n={wa[0]:.2e} T={wa[1]:.3f}eV; "
-         f"rel {worst_rel:.0%} where Zbar>0.01 -- both sit on the "
-         f"pressure-ionisation step, which no interpolant can represent"
+         f"rel {worst_rel:.0%} where Zbar>0.01 (smooth Ebeling-Pade CL; "
+         f"old Debye-floor step was 0.12 / 78% at n=5e28)"
          if wa else "")
 
 # The check that actually constrains anything: accuracy along the (n, T)
@@ -410,6 +410,144 @@ Eb = P.dipole_field(1e-12, 2 * np.pi * 5e9, 10.0, theta_deg=30.0)["E"]
 check("dipole angular pattern ~ sin(theta)",
       abs(Eb / Ea - np.sin(np.radians(30.0))) < 0.05,
       f"ratio {Eb/Ea:.4f} vs sin30 = 0.5")
+
+# ===========================================================================
+hr("13. Cross-stage conservation & 2T shell physics")
+# ===========================================================================
+from hvi_emp.expansion import gaussian_shells
+from hvi_emp.expansion_2t import energy_budget, simulate_expansion_2t
+
+x_ref, w_ref = gaussian_shells(24)
+for pname, v in (("Fe", 50e3), ("W", 45e3)):
+    im = simulate_impact(Projectile(get_material(pname), 1e-12, v),
+                         get_material("Al"), warn=False)
+    E1 = im.m_plasma * im.u_atom / im.material_mix.m_atom
+    KE = im.projectile.kinetic_energy
+    ex1 = simulate_expansion(im, t_end=1e-5, radiative_cooling=False)
+    ex2 = simulate_expansion_2t(im, t_end=1e-5, radiative_cooling=False)
+    check(f"Stage 1->2 mass conserved (1T)  [{pname} {v/1e3:.0f}]",
+          abs(ex1.N_heavy * ex1.material.m_atom - im.m_plasma) / im.m_plasma < 1e-9,
+          f"{ex1.N_heavy*ex1.material.m_atom:.4e} vs {im.m_plasma:.4e}")
+    check(f"Stage 1->2 mass conserved (2T)  [{pname} {v/1e3:.0f}]",
+          abs(ex2.N_heavy * ex2.material.m_atom - im.m_plasma) / im.m_plasma < 1e-9,
+          f"{ex2.N_heavy*ex2.material.m_atom:.4e} vs {im.m_plasma:.4e}")
+    E2_1 = ex1.N_heavy * ex1.diagnostics["u0"]
+    E2_2 = ex2.N_heavy * energy_budget(ex2)["total"][0]
+    check(f"Stage 1->2 energy conserved (1T) <= KE  [{pname} {v/1e3:.0f}]",
+          abs(E2_1 - E1) / E1 < 1e-2 and E2_1 <= KE * (1 + 1e-9),
+          f"E2={E2_1:.4e}, E1={E1:.4e}, KE={KE:.4e}")
+    check(f"Stage 1->2 energy conserved (2T) <= KE  [{pname} {v/1e3:.0f}]",
+          abs(E2_2 - E1) / E1 < 1e-2 and E2_2 <= KE * (1 + 1e-9),
+          f"E2={E2_2:.4e}, E1={E1:.4e}, KE={KE:.4e}")
+    check(f"2T ODE energy drift < 1e-3  [{pname} {v/1e3:.0f}]",
+          abs(energy_budget(ex2)["drift"]) < 1e-3,
+          f"drift {energy_budget(ex2)['drift']:.3e}")
+    check(f"2T shell weights match Gaussian  [{pname} {v/1e3:.0f}]",
+          np.allclose(ex2.shells["mass_fraction"], x_ref, rtol=1e-9)
+          and np.allclose(ex2.shells["density_weight"], w_ref, rtol=1e-9),
+          "2T shell arrays diverged from gaussian_shells")
+    z_fin = np.asarray(ex2.shells["Z_final"])
+    check(f"2T outer shell freezes higher than core  [{pname} {v/1e3:.0f}]",
+          z_fin[-1] > 2.0 * z_fin[0],
+          f"core={z_fin[0]:.4f}, outer={z_fin[-1]:.4f}")
+
+# ===========================================================================
+hr("14. EMP -- discretisation invariance")
+# ===========================================================================
+sc_emp = run_scenario("Fe", "Al", mass=1e-12, velocity=50e3, t_end=2e-5)
+e_120 = P.simulate_emp(sc_emp.expansion, r_sensor=0.30, f_max=5e9, n_epochs=120)
+e_240 = P.simulate_emp(sc_emp.expansion, r_sensor=0.30, f_max=5e9, n_epochs=240)
+check("simulate_emp peak converges in n_epochs (120 vs 240)",
+      abs(e_240.peak_field - e_120.peak_field) / max(e_240.peak_field, 1e-30) < 0.10,
+      f"{e_120.peak_field:.3e} vs {e_240.peak_field:.3e}")
+b_2k = P.simulate_emp(sc_emp.expansion, n_freq=2048).band_field(5e8, 2e9)
+b_8k = P.simulate_emp(sc_emp.expansion, n_freq=8192).band_field(5e8, 2e9)
+check("band_field invariant to n_freq (2048 vs 8192)",
+      abs(b_8k - b_2k) / max(b_8k, 1e-30) < 0.05,
+      f"{b_2k:.3e} vs {b_8k:.3e}")
+
+# ===========================================================================
+hr("15. Stage 4 -- surface charging physical bounds")
+# ===========================================================================
+from hvi_emp.coupling import (_surface_currents, floating_potential,
+                              shielding_effectiveness_dB, simulate_charging)
+
+for mat_name in ("Al", "Fe", "W"):
+    m_i = get_material(mat_name).m_atom
+    phi_f = floating_potential(2.0, m_i, secondary_yield=0.3)
+    _, _, j_net = _surface_currents(1e18, 2.0, m_i, phi_f, 0.3)
+    check(f"J_net(phi_float) == 0  [{mat_name}]", abs(j_net) < 1e-9,
+          f"J_net = {j_net:.3e}")
+ch0 = simulate_charging(sc_emp.expansion, standoff=0.02, initial_potential=0.0)
+check("uncharged dielectric bounded by phi_float",
+      np.min(ch0.V_dielectric) >= np.min(ch0.phi_float) * (1.0 + 1e-6)
+      and np.max(ch0.V_dielectric) <= 1e-9,
+      f"V_diel in [{ch0.V_dielectric.min():.3f}, {ch0.V_dielectric.max():.3f}] vs min phi_f {ch0.phi_float.min():.3f}")
+
+# ===========================================================================
+hr("16. Solver bridges -- dimensional consistency")
+# ===========================================================================
+from hvi_emp.solvers.picongpu_stage3 import PIConGPUConfig
+from hvi_emp.solvers.warpx_stage3 import WarpXEMPConfig
+
+for ne_b, te_b in ((1e15, 1.0), (1e16, 2.5), (1e18, 0.5)):
+    pc = PIConGPUConfig(n_e0=ne_b, T_eV=te_b)
+    wc = WarpXEMPConfig(n_e0=ne_b, T_eV=te_b, R_plume=1e-2, v_drift=2e4,
+                        m_ion=pc.m_ion)
+    ld_ref = I.debye_length(ne_b, te_b)
+    check(f"PIConGPU == WarpX == debye_length  [n={ne_b:.0e} T={te_b}]",
+          abs(pc.lambda_debye - ld_ref) / ld_ref < 1e-12
+          and abs(wc.lambda_De - ld_ref) / ld_ref < 1e-12,
+          f"PIConGPU={pc.lambda_debye:.3e}, WarpX={wc.lambda_De:.3e}, ref={ld_ref:.3e}")
+
+# ===========================================================================
+hr("17. Phase 2 -- Tillotson EOS, multi-species Saha, GMS & aperture")
+# ===========================================================================
+from hvi_emp.eos import TillotsonEOS, get_tillotson
+
+for mname in ("Al", "Fe", "Cu"):
+    mat = get_material(mname)
+    tp = get_tillotson(mat)
+    eos_t = TillotsonEOS(tp)
+    eta_max = 1.0 + 2.0 / tp.a
+    for up in (5e3, 20e3, 40e3):
+        st = E.hugoniot_state(mat, up, eos_model="tillotson")
+        check(f"Tillotson RH momentum & energy  [{mname} up={up/1e3:.0f}]",
+              abs(st["P"] - tp.rho0 * st["Us"] * up) / st["P"] < 1e-9
+              and abs(st["E"] - 0.5 * up**2) / st["E"] < 1e-9
+              and 1.0 < st["rho"] / tp.rho0 < eta_max,
+              f"P={st['P']:.3e} eta={st['rho']/tp.rho0:.3f} lim={eta_max:.3f}")
+        er = E.residual_energy(mat, up, eos_model="tillotson")
+        check(f"Tillotson 0 <= E_res <= E_shock  [{mname} up={up/1e3:.0f}]",
+              0.0 <= er <= st["E"] * (1.0 + 1e-9),
+              f"E_res={er:.3e}, E_shock={st['E']:.3e}")
+
+# Multi-species Saha conservation & ordering
+T_1eV = EV / K_B
+st_wa = I.saha_solve_mixture([(get_material("W"), 0.5),
+                              (get_material("Al"), 0.5)], T_1eV, 1e25)
+check("multi-species Saha charge neutrality & sum(f)=1",
+      abs(float(np.sum(st_wa.fractions)) - 1.0) < 1e-12
+      and abs(st_wa.n_e - st_wa.Zbar * 1e25) / max(st_wa.n_e, 1e-30) < 1e-12,
+      f"sum_f={np.sum(st_wa.fractions):.6f} Zbar={st_wa.Zbar:.4f}")
+
+# GMS Coulomb log strictly positive at Gamma >> 1
+ll_sc = I.coulomb_log(1e27, 1.0, 1.0, model="gms")
+check("GMS Coulomb log > 0 in strongly-coupled regime",
+      0.0 < ll_sc < 2.0, f"lnL={ll_sc:.4f}")
+
+# Ground-plane image factor exact 2x
+e_gp = P.simulate_emp(sc_emp.expansion, r_sensor=0.30, f_max=5e9,
+                      ground_plane=True)
+check("ground-plane image doubles E_peak and half-space U_rad",
+      abs(e_gp.peak_field / e_120.peak_field - 2.0) < 1e-12
+      and abs(e_gp.energy_radiated / e_120.energy_radiated - 2.0) < 1e-12,
+      f"E ratio={e_gp.peak_field/e_120.peak_field:.4f}, U ratio={e_gp.energy_radiated/e_120.energy_radiated:.4f}")
+
+# Bethe slot-aperture shielding reaches 0 dB at half-wave resonance
+se_res = shielding_effectiveness_dB(C_LIGHT / 0.10, 40.0, 0.05)
+check("Bethe slot shielding == 0 dB at half-wave resonance",
+      abs(se_res) < 1e-9, f"SE={se_res:.3e} dB")
 
 # ===========================================================================
 hr("SUMMARY")

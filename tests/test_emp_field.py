@@ -67,9 +67,9 @@ def test_dipole_pattern_vanishes_on_axis(sc):
     t = float(emp.t[i])
     r = np.full(3, emp.r_sensor)
     e = dipole_field_at(emp, r, np.array([0.0, np.pi / 2, np.pi]), t)
-    assert abs(e[0]) < 1e-18          # along +z
-    assert abs(e[2]) < 1e-18          # along -z
     assert abs(e[1]) > 0              # broadside
+    assert abs(e[0]) < 1e-12 * abs(e[1])  # along +z
+    assert abs(e[2]) < 1e-12 * abs(e[1])  # along -z
 
 
 def test_no_signal_before_the_wave_arrives(sc):

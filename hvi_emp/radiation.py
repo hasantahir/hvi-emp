@@ -78,10 +78,17 @@ KRAMERS_FF = 0.64e23
 
 
 def bremsstrahlung(n_h: float, T_eV: float, Zbar: float) -> float:
-    """Free-free radiated power density [W/m^3]."""
+    """Free-free radiated power density [W/m^3].
+
+    For Zbar <= 1 the ionised population is singly charged (Z_eff = 1,
+    n_i = n_e = Zbar n_h), so n_e * sum(Z^2 n_Z) = Zbar^2 n_h^2.
+    For Zbar > 1, n_i = n_h and n_e * sum(Z^2 n_Z) ~ Zbar^3 n_h^2.
+    Both limits unify as Zbar^2 * max(Zbar, 1.0) * n_h^2.
+    """
     if Zbar <= 0 or n_h <= 0 or T_eV <= 0:
         return 0.0
-    return BREMSSTRAHLUNG_SI * Zbar**3 * n_h**2 * np.sqrt(T_eV)
+    Z_eff = max(Zbar, 1.0)
+    return BREMSSTRAHLUNG_SI * Zbar**2 * Z_eff * n_h**2 * np.sqrt(T_eV)
 
 
 def recombination_radiation(n_h: float, T_eV: float, Zbar: float,
@@ -95,9 +102,12 @@ def recombination_radiation(n_h: float, T_eV: float, Zbar: float,
     if Zbar <= 0 or n_h <= 0 or T_eV <= 0:
         return 0.0
     n_e = Zbar * n_h
-    alpha = alpha_radiative(T_eV, max(Zbar, 0.1))
+    Z_eff = max(Zbar, 1.0)
+    # Only ions (not neutrals) recombine with free electrons: n_i = n_e / Z_eff
+    n_i = n_e / Z_eff
+    alpha = alpha_radiative(T_eV, Z_eff)
     e_per_event = chi_eV * EV + 1.5 * T_eV * EV
-    return alpha * n_e * n_h * e_per_event
+    return alpha * n_e * n_i * e_per_event
 
 
 def optical_depth(n_h: float, T_eV: float, Zbar: float, length: float,

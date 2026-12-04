@@ -156,20 +156,92 @@ class ChargingResult:
         return "\n".join(lines)
 
 
+def _surface_currents(n_e: float, T_eV: float, m_ion: float,
+                      V: float, secondary_yield: float
+                      ) -> tuple[float, float, float]:
+    """Self-consistent ion, net-electron, and total current densities [A/m^2].
+
+    Uses the Bohm ion current ``J_i0 = e n_e sqrt(k T_e / m_i)`` and planar
+    thermal electron current ``J_e0 = e n_e sqrt(k T_e / (2 pi m_e))``,
+    which is the exact pair whose balance ``J_i = (1 - delta) J_e(phi_f)``
+    defines ``floating_potential(T_eV, m_ion, secondary_yield)``.
+    """
+    if n_e <= 0.0 or T_eV <= 0.0 or m_ion <= 0.0:
+        return 0.0, 0.0, 0.0
+    d = min(max(secondary_yield, 0.0), 0.99)
+    kT = T_eV * EV
+    J_i0 = E_CHARGE * n_e * np.sqrt(kT / m_ion)
+    J_e0 = E_CHARGE * n_e * np.sqrt(kT / (2.0 * np.pi * M_ELECTRON))
+    if V <= 0.0:
+        J_i = J_i0
+        J_e = (1.0 - d) * J_e0 * np.exp(max(V / T_eV, -700.0))
+    else:
+        J_i = J_i0 * np.exp(max(-V / T_eV, -700.0))
+        J_e = (1.0 - d) * J_e0
+    return float(J_i), float(J_e), float(J_i - J_e)
+
+
+def _step_charging_implicit(V_prev: float, dt: float, C_area: float,
+                            n_e: float, T_eV: float, m_ion: float,
+                            secondary_yield: float) -> float:
+    """One unconditionally stable backward-Euler step for C dV/dt = J_net(V).
+
+    Because ``J_net(V)`` is strictly decreasing in ``V``, the residual
+    ``g(V) = V - V_prev - (dt / C_area) * J_net(V)`` is strictly increasing
+    with a unique root bracketed between ``V_prev`` and the instantaneous
+    floating potential ``phi_eq``. An initially uncharged dielectric can
+    therefore never overshoot ``phi_float``.
+    """
+    if dt <= 0.0 or n_e <= 0.0 or T_eV <= 0.0:
+        return V_prev
+    from scipy.optimize import brentq
+
+    phi_eq = floating_potential(T_eV, m_ion, secondary_yield)
+    # If already at equilibrium to round-off, stay there.
+    if abs(V_prev - phi_eq) < 1e-12 * max(abs(phi_eq), 1.0):
+        return phi_eq
+
+    scale = dt / C_area
+
+    def g(V):
+        _, _, J_net = _surface_currents(n_e, T_eV, m_ion, V, secondary_yield)
+        return V - V_prev - scale * J_net
+
+    lo, hi = (min(V_prev, phi_eq), max(V_prev, phi_eq))
+    glo, ghi = g(lo), g(hi)
+    if glo == 0.0:
+        return lo
+    if ghi == 0.0:
+        return hi
+    if glo * ghi > 0.0:
+        # Degenerate secondary_yield clamping phi_eq to 0: step directly if
+        # needed without violating sign monotonicity.
+        return phi_eq if abs(ghi) < abs(glo) else lo
+    return float(brentq(g, lo, hi, xtol=1e-11, rtol=1e-11, maxiter=100))
+
+
 def simulate_charging(exp: ExpansionResult,
                       standoff: float = 0.10,
                       dielectric_thickness: float = 1.27e-4,
                       dielectric_eps_r: float = 3.4,
                       secondary_yield: float = 0.3,
-                      area: float = 1.0) -> ChargingResult:
-    """Charging of a dielectric surface a distance `standoff` from the impact.
+                      area: float = 1.0,
+                      initial_potential: float = 0.0) -> ChargingResult:
+    """Self-consistent charging of a dielectric surface at ``standoff``.
 
-    The plume density at the surface is taken as the Gaussian profile
-    evaluated at that standoff, so a surface outside the plume sees very
-    little.  Charge accumulates by the *difference* of ion and electron
-    fluxes; the dielectric acts as a capacitor of areal capacitance
-    ``eps0 eps_r / d``, and the resulting voltage is compared with the ESD
-    threshold.
+    Integrates the capacitive charging ODE
+
+        C_area * dV/dt = J_i(V) - (1 - delta) J_e(V),
+        C_area = eps0 * eps_r / dielectric_thickness
+
+    with Bohm ion current and Boltzmann-retarded electron current, matching
+    ``floating_potential`` identically at equilibrium (``J_net(phi_f) = 0``).
+
+    An initially uncharged surface (``initial_potential = 0.0``) self-limits
+    at the plasma floating potential (a few times ``-T_e``) rather than
+    charging without bound. To model plasma-triggered ESD on a pre-charged
+    spacecraft dielectric (e.g. GEO substorm charging, the Olympus-1
+    mechanism), pass a non-zero ``initial_potential`` (e.g. ``-1000.0`` V).
 
     Parameters
     ----------
@@ -181,6 +253,9 @@ def simulate_charging(exp: ExpansionResult,
         Relative permittivity (3.4 for Kapton, ~4 for coverglass).
     secondary_yield : float
         Secondary-electron emission coefficient of the surface material.
+    initial_potential : float
+        Pre-existing dielectric potential relative to spacecraft ground [V]
+        before the plume arrives (default 0.0 V).
     """
     t = exp.t
     # Gaussian plume profile evaluated at the standoff distance.
@@ -188,36 +263,44 @@ def simulate_charging(exp: ExpansionResult,
     n_surf = exp.n_e * np.exp(-0.5 * (standoff / np.maximum(sigma, 1e-12))**2)
     T_eV = exp.T_eV
     m_ion = exp.material.m_atom
+    C_area = EPS_0 * dielectric_eps_r / dielectric_thickness   # F/m^2
 
     phi = np.array([floating_potential(te, m_ion, secondary_yield)
                     for te in T_eV])
-    J_i = np.array([thermal_current_density(n, te, m_ion, E_CHARGE, 0.0)
-                    for n, te in zip(n_surf, T_eV)])
-    J_e = np.array([thermal_current_density(n, te, M_ELECTRON, -E_CHARGE, p)
-                    for n, te, p in zip(n_surf, T_eV, phi)])
 
-    # Net deposited charge per unit area (ions positive, electrons negative).
-    J_net = J_i - J_e
-    Q = np.concatenate(([0.0], np.cumsum(0.5 * (J_net[1:] + J_net[:-1])
-                                         * np.diff(t))))
-    C_area = EPS_0 * dielectric_eps_r / dielectric_thickness   # F/m^2
-    V_diel_raw = Q / C_area
+    n_pts = len(t)
+    V_diel_raw = np.empty(n_pts)
+    J_i = np.empty(n_pts)
+    J_e = np.empty(n_pts)
+    J_net = np.empty(n_pts)
+
+    V_cur = float(initial_potential)
+    V_diel_raw[0] = V_cur
+    J_i[0], J_e[0], J_net[0] = _surface_currents(
+        n_surf[0], T_eV[0], m_ion, V_cur, secondary_yield)
+
+    for k in range(1, n_pts):
+        dt = float(t[k] - t[k - 1])
+        V_cur = _step_charging_implicit(
+            V_cur, dt, C_area, float(n_surf[k]), float(T_eV[k]),
+            m_ion, secondary_yield)
+        V_diel_raw[k] = V_cur
+        J_i[k], J_e[k], J_net[k] = _surface_currents(
+            float(n_surf[k]), float(T_eV[k]), m_ion, V_cur, secondary_yield)
+
+    Q = C_area * V_diel_raw
 
     # A dielectric cannot hold more than its breakdown field: once
     # |V| / d exceeds E_bd the material breaks down and the stored charge is
-    # released. The bare capacitor model has no such limit and, for a surface
-    # engulfed by the plume, will happily report megavolts across 127 um of
-    # Kapton. Clip at the breakdown voltage and flag it -- beyond this point
-    # the quantity of interest is not "how many volts" but "it discharged".
+    # released. Clip at the breakdown voltage and flag it.
     E_bd = UPSET_THRESHOLDS["esd_breakdown_field_V_per_m"][0]
     V_bd = E_bd * dielectric_thickness
     saturated = bool(np.max(np.abs(V_diel_raw)) > V_bd)
     V_diel = np.clip(V_diel_raw, -V_bd, V_bd)
 
-    # Differential potential between the charged dielectric and the grounded
-    # structure: the more negative of the floating potential (plasma-coupled
-    # conductor) and the capacitively stored dielectric potential.
-    V_diff = np.abs(V_diel - phi)
+    # Differential potential between the dielectric and the plasma-coupled
+    # floating potential (or grounded structure for a pre-charged dielectric).
+    V_diff = np.maximum(np.abs(V_diel - phi), np.abs(V_diel))
     peak = float(np.max(V_diff)) if V_diff.size else 0.0
     thr = UPSET_THRESHOLDS["esd_dielectric_V"][0]
 
@@ -227,8 +310,10 @@ def simulate_charging(exp: ExpansionResult,
         peak_differential_V=peak, esd_risk=bool(peak > thr),
         diagnostics={
             "standoff": standoff, "area": area,
+            "initial_potential": float(initial_potential),
             "C_area": C_area, "J_net": J_net,
             "Q_total": Q * area,
+            "Q_deposited": (V_diel_raw - initial_potential) * C_area,
             "V_dielectric_unclipped": V_diel_raw,
             "V_breakdown": V_bd,
             "breakdown_saturated": saturated,
@@ -271,11 +356,52 @@ class CouplingResult:
         ])
 
 
+def shielding_effectiveness_dB(f_Hz: np.ndarray | float,
+                               shielding_dB: float = 40.0,
+                               aperture_length: float = 0.0
+                               ) -> np.ndarray | float:
+    """Frequency-dependent enclosure shielding effectiveness [dB].
+
+    For ``aperture_length <= 0`` returns a flat ``shielding_dB`` (ideal
+    closed enclosure). For a finite slot/seam aperture of length ``l_ap``,
+    Bethe/slot-aperture diffraction rolls shielding off as
+
+        SE_ap(f) = 20 log10(lambda / (2 l_ap))
+
+    reaching 0 dB at the half-wave slot resonance ``f_slot = c / (2 l_ap)``,
+    so high-frequency EMP energy slips past the shield (Fletcher 2021).
+    """
+    f_arr = np.asarray(f_Hz, dtype=float)
+    se = np.full_like(f_arr, float(shielding_dB), dtype=float)
+    if aperture_length > 0.0:
+        with np.errstate(divide="ignore", invalid="ignore"):
+            lam = np.where(f_arr > 0.0, C_LIGHT / f_arr, np.inf)
+            se_ap = 20.0 * np.log10(np.maximum(lam / (2.0 * aperture_length),
+                                               1e-30))
+        se = np.clip(np.minimum(se, se_ap), 0.0, float(shielding_dB))
+    return float(se) if np.ndim(f_Hz) == 0 else se
+
+
+def monopole_effective_height(f_Hz: np.ndarray | float,
+                              wire_length: float) -> np.ndarray | float:
+    """Effective height h_eff(f) [m] of an exposed conductor of length L.
+
+    Reduces to the electrically-short monopole ``L / 2`` for ``L << lambda``
+    and saturates smoothly at ``lambda / (2 pi)`` above quarter-wave
+    resonance, avoiding unphysical growth at GHz frequencies.
+    """
+    f_arr = np.asarray(f_Hz, dtype=float)
+    lam = np.where(f_arr > 0.0, C_LIGHT / np.maximum(f_arr, 1e-30), np.inf)
+    h = (0.5 * wire_length) / np.sqrt(1.0 + (np.pi * wire_length / lam) ** 2)
+    return float(h) if np.ndim(f_Hz) == 0 else h
+
+
 def couple_to_structure(emp: EMPResult,
                         loop_area: float = 1.0e-2,
                         wire_length: float = 0.10,
                         shielding_dB: float = 40.0,
-                        antenna_gain_dBi: float = 0.0) -> CouplingResult:
+                        antenna_gain_dBi: float = 0.0,
+                        aperture_length: float = 0.0) -> CouplingResult:
     """Induced voltages and received power from an EMP waveform.
 
     Parameters
@@ -285,15 +411,16 @@ def couple_to_structure(emp: EMPResult,
         Effective area of the worst-case circuit loop [m^2].  1e-2 m^2 is a
         10 cm x 10 cm harness loop.
     wire_length : float
-        Length of an exposed conductor acting as a short monopole [m]; the
-        effective height of a short monopole is h_eff = L/2.
+        Length of an exposed conductor acting as a monopole [m].
     shielding_dB : float
-        Enclosure shielding effectiveness [dB].  Applied flat here; real
-        enclosures roll off with frequency and through apertures, which is the
-        physical basis for the concern that a broadband pulse partly bypasses
-        the shield.
+        Low-frequency enclosure shielding effectiveness [dB].
     antenna_gain_dBi : float
         Gain of any receiving antenna, for the received-power estimate.
+    aperture_length : float
+        Largest enclosure seam/slot aperture length [m]. Default 0.0 applies
+        flat ``shielding_dB``; positive values apply frequency-dependent
+        aperture roll-off directly to ``emp.E_spec(f)`` so broadband energy
+        above ``c / (2 * aperture_length)`` leaks through.
     """
     E = emp.E_t
     B = emp.B_t
@@ -309,8 +436,26 @@ def couple_to_structure(emp: EMPResult,
     P = S * A_eff
     P_dBm = 10.0 * np.log10(max(P, 1e-30) * 1e3)
 
-    atten = 10 ** (-shielding_dB / 20.0)
-    V_sh = max(V_loop, V_mono) * atten
+    if aperture_length > 0.0 and emp.f.size >= 2:
+        se_f = shielding_effectiveness_dB(emp.f, shielding_dB, aperture_length)
+        H_sh = 10.0 ** (-se_f / 20.0)
+        df = float(emp.f[1] - emp.f[0])
+        n_t = len(emp.E_t)
+        norm_ifft = (len(emp.f) - 1) * 2.0 * df
+        E_sh_spec = emp.E_spec * H_sh
+        E_sh_t = np.fft.irfft(E_sh_spec, n=n_t) * norm_ifft
+        B_sh_t = E_sh_t / C_LIGHT
+        dBdt_sh = np.gradient(B_sh_t, t)
+        V_loop_sh = float(np.max(np.abs(dBdt_sh)) * loop_area)
+        h_eff = monopole_effective_height(emp.f, wire_length)
+        V_mono_sh_t = np.fft.irfft(E_sh_spec * h_eff, n=n_t) * norm_ifft
+        V_mono_sh = float(np.max(np.abs(V_mono_sh_t)))
+        V_sh = max(V_loop_sh, V_mono_sh)
+    else:
+        atten = 10 ** (-shielding_dB / 20.0)
+        V_loop_sh = V_loop * atten
+        V_mono_sh = V_mono * atten
+        V_sh = max(V_loop_sh, V_mono_sh)
 
     return CouplingResult(
         V_loop_peak=V_loop, V_monopole_peak=V_mono,
@@ -320,8 +465,9 @@ def couple_to_structure(emp: EMPResult,
         upset_risk=bool(V_sh > UPSET_THRESHOLDS["cmos_upset_V"][0]),
         diagnostics={
             "loop_area": loop_area, "wire_length": wire_length,
-            "shielding_dB": shielding_dB, "A_eff": A_eff,
-            "lambda_peak": lam, "dBdt": dBdt,
+            "shielding_dB": shielding_dB, "aperture_length": aperture_length,
+            "V_loop_shielded": V_loop_sh, "V_monopole_shielded": V_mono_sh,
+            "A_eff": A_eff, "lambda_peak": lam, "dBdt": dBdt,
             "rf_frontend_damage": bool(
                 P_dBm > UPSET_THRESHOLDS["rf_frontend_damage_dBm"][0]),
         },
@@ -364,5 +510,6 @@ def anomaly_assessment(charging: ChargingResult,
 __all__ = [
     "UPSET_THRESHOLDS", "ChargingResult", "CouplingResult",
     "floating_potential", "thermal_current_density", "simulate_charging",
+    "shielding_effectiveness_dB", "monopole_effective_height",
     "couple_to_structure", "anomaly_assessment",
 ]

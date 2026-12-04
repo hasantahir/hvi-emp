@@ -8,9 +8,10 @@ run_scenario(..., closure="fletcher")     # aggressive, first-principles
 
 ## The uncertainty is one number, not many
 
-The framework's EMP amplitude spans a factor of **184**. It is tempting to
-read that as accumulated error from many approximations. It is not. It is
-one quantity: the electron–ion charge separation `delta`.
+The framework's EMP amplitude spans a factor of **~191** (on `Fe→Al`, 1 pg,
+50 km/s). It is tempting to read that as accumulated error from many
+approximations. It is not. It is one quantity: the electron–ion charge
+separation `delta`.
 
 Every other term in the radiated field is either measured, derived, or
 cancels in the ratio. The two first-principles closures are the **same
@@ -26,12 +27,15 @@ speed, because `sqrt(m_i/m_e) c_s = v_te` exactly. Fletcher & Close apply the
 mass-ratio factor to the **bulk expansion** speed instead. At 50 km/s that is
 15× the sound speed, and that single modelling choice is the entire bracket.
 
-| closure | E at 916 MHz, 0.30 m | vs measured |
+| closure | E at 916 MHz, 0.30 m (free space) | vs measured |
 |---|---|---|
-| `debye` (ξ = 1) | 1.29×10⁻⁴ V/m | 15× **low** |
-| `calibrated` (ξ = 15) | 1.93×10⁻³ V/m | **1.02×** |
-| `fletcher` | 2.37×10⁻² V/m | 12.5× **high** |
+| `debye` (ξ = 1) | 6.52×10⁻⁵ V/m | 29× **low** |
+| `calibrated` (ξ = 30) | 1.96×10⁻³ V/m | **1.03×** |
+| `fletcher` | 1.25×10⁻² V/m | 6.6× **high** |
 | measured, Close 2013 | 1.90×10⁻³ V/m | — |
+
+*(Passing `ground_plane=True` adds the exact 2× conducting-panel image dipole
+factor, cutting the free-space `xi` needed to match Close 2013 in half to ~15.)*
 
 ## What was tried and did not work
 
@@ -52,11 +56,13 @@ re-attempted.
 The radiated field is **exactly linear in `delta`**, so a single measurement
 determines ξ with no fitting freedom at all:
 
-> **ξ = 15 reproduces Close et al. (2013) to 2%.**
+> **ξ = 30 (free space) reproduces Close et al. (2013) to ~3%.**
+> *(Previously ξ = 15 before fixing Stage 1→2 mass conservation from `m_vapour`
+> to superheated `m_plasma`.)*
 
 `closure="calibrated"` uses it. What this changes:
 
-**Gained.** Absolute amplitudes are usable. The 184× bracket becomes a point
+**Gained.** Absolute amplitudes are usable. The ~191× bracket becomes a point
 prediction.
 
 **Lost.** The framework no longer *predicts* the absolute amplitude at that
@@ -77,10 +83,10 @@ telling you something. One that gets it wrong is still falsifying the model.
 
 ## It is a falsifiable claim, not a fudge factor
 
-ξ = 15 says something specific and checkable: **the charge separation is
-about 15 Debye lengths.** That is a large sheath — a few λ_D is typical —
-but not absurd for a plasma expanding into vacuum with a non-Maxwellian
-electron tail.
+ξ = 30 (or ~15 with a conducting ground plane) says something specific and
+checkable: **the charge separation is on the order of 15–30 Debye lengths.**
+That is a large sheath — a few λ_D is typical — but not absurd for a plasma
+expanding into vacuum with a non-Maxwellian electron tail.
 
 A particle-in-cell run measures `delta` directly. `solvers/picongpu_stage3`
 already generates the input set, and the probe particles it places are there
@@ -93,7 +99,7 @@ python examples/09_gpu_solver_decks.py     # writes the PIConGPU input set
 
 Three outcomes, all informative:
 
-1. **PIC gives δ ≈ 15 λ_D.** The calibration is confirmed from first
+1. **PIC gives δ ≈ 15–30 λ_D.** The calibration is confirmed from first
    principles and the framework becomes predictive again — the strongest
    possible result.
 2. **PIC gives a different δ.** Use it. The calibration was a placeholder and

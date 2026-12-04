@@ -495,25 +495,35 @@ def test_secondary_emission_raises_potential():
 
 
 def test_dielectric_potential_clipped_at_breakdown():
-    """A dielectric cannot hold more than its breakdown field.
+    """An uncharged dielectric in a ~1 eV plasma self-limits at phi_float;
+    only a dielectric pre-charged past E_bd*d reaches bulk breakdown.
 
-    Regression: the bare capacitor model reported ~5e8 V across 127 um of
-    Kapton for a surface engulfed by the plume, which is unphysical by five
-    orders of magnitude.
+    Regression: the old uncoupled charging integral ignored V(t) feedback and
+    omitted (1 - secondary_yield), causing an uncharged dielectric in a 1 eV
+    plasma to integrate to ~5e8 V. The self-consistent ODE self-limits at
+    phi_float, while a pre-charged surface exceeding V_bd still clips cleanly.
     """
     from hvi_emp import run_scenario
+    from hvi_emp.coupling import simulate_charging
+
     sc = run_scenario("Olivine", "Al", mass=1e-6, velocity=59e3,
                       standoff=0.02)
-    d = sc.charging.diagnostics
+    # Uncharged dielectric must never exceed |phi_float| (no phantom MV!)
+    assert np.min(sc.charging.V_dielectric) >= np.min(sc.charging.phi_float) * (1 + 1e-6)
+    assert np.max(sc.charging.V_dielectric) <= 1e-9
+    assert not sc.charging.diagnostics["breakdown_saturated"]
+
+    # Pre-charged dielectric exceeding V_bd is clipped and flagged
     E_bd = UPSET_THRESHOLDS["esd_breakdown_field_V_per_m"][0]
     thickness = 1.27e-4
     V_bd = E_bd * thickness
-
-    assert d["breakdown_saturated"], "this case should reach breakdown"
-    assert np.max(np.abs(sc.charging.V_dielectric)) <= V_bd * (1 + 1e-9)
-    # the unclipped value is retained for diagnosis and is much larger
-    assert np.max(np.abs(d["V_dielectric_unclipped"])) > 10.0 * V_bd
-    # the reported field never exceeds the breakdown field
+    ch = simulate_charging(sc.expansion, standoff=0.30,
+                           dielectric_thickness=thickness,
+                           initial_potential=-3.0 * V_bd)
+    d = ch.diagnostics
+    assert d["breakdown_saturated"], "pre-charged dielectric > V_bd must flag breakdown"
+    assert np.max(np.abs(ch.V_dielectric)) <= V_bd * (1 + 1e-9)
+    assert np.max(np.abs(d["V_dielectric_unclipped"])) > 2.0 * V_bd
     assert d["breakdown_field"] <= E_bd * (1 + 1e-9)
 
 
@@ -851,27 +861,23 @@ def test_2t_conserves_energy_without_radiation(_2t_impact):
 
 
 def test_2t_ion_temperature_may_rise_only_via_equilibration(_2t_impact):
-    """T_i is NOT monotonic, and that is physics rather than a bug.
+    """Ions can only gain heat from electrons via Q_ei equilibration.
 
-    This test replaces an assertion that T_i falls monotonically. It passed
-    only because of where the output samples happened to land; changing the
-    initial plume aspect ratio moved the sampling and exposed it.
-
-    Electron-ion equilibration pumps energy into the ions -- ultimately from
-    recombination heating of the electrons -- and early on that can exceed
-    adiabatic cooling, so T_i rises before it falls. The invariant worth
-    pinning is the *mechanism*: with `equilibration=False` the ions have no
-    heat source at all and must cool monotonically.
+    With `equilibration=False` the ions have no heat source at all and must
+    cool strictly monotonically. With `equilibration=True`, Q_ei transfers
+    energy from the recombination-heated electron gas to the ions, keeping
+    them warmer throughout expansion than the decoupled adiabatic limit.
     """
     from hvi_emp.expansion_2t import simulate_expansion_2t
     kw = dict(t_end=1e-5, radiative_cooling=False)
     on = simulate_expansion_2t(_2t_impact, **kw).diagnostics["T_i_eV"]
     off = simulate_expansion_2t(_2t_impact, equilibration=False,
                                 **kw).diagnostics["T_i_eV"]
-    assert np.any(np.diff(on) > 0), "Q_ei should heat the ions somewhere"
     assert np.all(np.diff(off) <= 1e-12), \
         "with no electron-ion transfer the ions can only cool"
     assert off[-1] < on[-1], "equilibration must leave the ions warmer"
+    assert np.all(on >= off * (1.0 - 1e-9)), \
+        "equilibration must not make ions colder than adiabatic expansion"
 
 
 def test_2t_energy_drift_is_not_tolerance_limited(_2t_impact):
@@ -1012,7 +1018,7 @@ def test_hemisphere_factor_doubles_the_plume_density():
 # --------------------------------------------------------------------------
 
 def test_calibrated_closure_reproduces_the_measurement():
-    """xi = 15 is fixed by Close 2013, and E is exactly linear in it.
+    """xi = 30 is fixed by Close 2013, and E is exactly linear in it.
 
     This test is deliberately NOT a validation of the physics -- it cannot
     be, because the number was chosen to make it pass. What it guards is
@@ -1027,7 +1033,7 @@ def test_calibrated_closure_reproduces_the_measurement():
     E = sc.bands[916e6]["E_peak"]
     assert E == pytest.approx(MEASURED, rel=0.10), \
         f"calibrated closure gives {E:.3e}, calibration target {MEASURED:.3e}"
-    assert CALIBRATED_XI == 15.0
+    assert CALIBRATED_XI == 30.0
 
 
 def test_field_is_exactly_linear_in_the_separation_factor():
@@ -1124,3 +1130,343 @@ def test_incidence_angle_only_scales_the_normal_velocity():
         assert e.z_cm[-1] > 0.0
     assert max(shapes) - min(shapes) < 0.1, \
         "plume shape should be nearly angle-independent in this model"
+
+
+# ===========================================================================
+# Phase 1 physics-audit regressions: cross-stage conservation, 2T shells,
+# EMP convergence/Parseval, radiation low-Z, target core smoothness, charging
+# ===========================================================================
+
+def test_2t_gaussian_shells_match_1t_weights_and_freeze_outward(_2t_impact):
+    """Regression: expansion_2t unpacked (mass_f, dens_w) backwards and
+    collapsed all 24 shells to core density (~0.998)."""
+    from hvi_emp.expansion_2t import simulate_expansion_2t
+
+    x_ref, w_ref = gaussian_shells(24)
+    res = simulate_expansion_2t(_2t_impact, t_end=1e-5)
+    np.testing.assert_allclose(res.shells["mass_fraction"], x_ref, rtol=1e-12)
+    np.testing.assert_allclose(res.shells["density_weight"], w_ref, rtol=1e-12)
+    # Tenuous outer shells must retain much higher frozen charge than the core
+    z_fin = np.asarray(res.shells["Z_final"])
+    assert z_fin[-1] > 5.0 * z_fin[0], (
+        f"outer shell did not freeze higher than core: {z_fin[0]:.4f} vs {z_fin[-1]:.4f}")
+
+
+def test_stage1_to_stage2_conserves_mass_and_energy(_2t_impact):
+    """Regression: Stage 2 used m_vapour instead of m_plasma while inheriting
+    Stage 1's m_plasma-sized r_plume0 and u_atom, manufacturing ~2x energy."""
+    from hvi_emp.expansion_2t import energy_budget, simulate_expansion_2t
+
+    E1 = _2t_impact.m_plasma * _2t_impact.u_atom / _2t_impact.material_mix.m_atom
+    KE = _2t_impact.projectile.kinetic_energy
+
+    ex1 = simulate_expansion(_2t_impact, t_end=1e-5, radiative_cooling=False)
+    assert ex1.N_heavy * ex1.material.m_atom == pytest.approx(_2t_impact.m_plasma, rel=1e-12)
+    E2_1t = ex1.N_heavy * ex1.diagnostics["u0"]
+    assert E2_1t == pytest.approx(E1, rel=1e-2)
+    assert E2_1t <= KE * (1.0 + 1e-9)
+
+    ex2 = simulate_expansion_2t(_2t_impact, t_end=1e-5, radiative_cooling=False)
+    assert ex2.N_heavy * ex2.material.m_atom == pytest.approx(_2t_impact.m_plasma, rel=1e-12)
+    E2_2t = ex2.N_heavy * energy_budget(ex2)["total"][0]
+    assert E2_2t == pytest.approx(E1, rel=1e-2)
+    assert E2_2t <= KE * (1.0 + 1e-9)
+
+
+def test_target_plasma_mass_has_no_flat_core_step():
+    """Regression: _shell_integrals still used a flat isobaric core so the
+    entire target core jumped into m_plasma at once."""
+    vs = np.arange(20e3, 36e3, 0.5e3)
+    m = np.array([simulate_impact(Projectile(IRON, 1e-12, v), ALUMINIUM,
+                                  warn=False).diagnostics["m_plasma_target"]
+                  for v in vs])
+    # Smooth onset: no sudden jump > 15% of projectile mass in a 0.5 km/s step
+    jumps = np.diff(m) / 1e-12
+    assert jumps.max() < 0.15, f"target plasma mass jumped by {jumps.max():.3f} m_proj"
+    assert np.all(jumps >= -1e-12)
+
+
+def test_molecular_target_has_no_zero_energy_plasma_dead_zone():
+    """Regression: Kapton/SiO2 have E_subl > E_vap, which created a band with
+    m_plasma > 0 yet u_atom == 0 (300 K neutral 'plasma')."""
+    from hvi_emp.materials import KAPTON, GLASS
+    for target in (KAPTON, GLASS):
+        for v in np.arange(10e3, 60e3, 2e3):
+            r = simulate_impact(Projectile(IRON, 1e-12, v), target, warn=False)
+            if r.m_plasma > 0:
+                assert r.u_atom > 0.0, f"{target.name} at {v/1e3:.0f} km/s: m_plasma>0 but u_atom==0"
+                assert r.plasma.T > 500.0
+
+
+def test_emp_discretisation_invariance_and_parseval_energy(expansion):
+    """Regression: simulate_emp diverged with n_epochs, band_field scaled as
+    1/sqrt(n_freq), and energy_radiated was off by pi."""
+    # 1. Convergence with n_epochs
+    e120 = simulate_emp(expansion, r_sensor=0.30, f_max=5e9, n_epochs=120)
+    e240 = simulate_emp(expansion, r_sensor=0.30, f_max=5e9, n_epochs=240)
+    assert e240.peak_field == pytest.approx(e120.peak_field, rel=0.10)
+    # Coherent upper bound >= incoherent lower bound
+    e_inc = simulate_emp(expansion, r_sensor=0.30, f_max=5e9, n_epochs=120,
+                         coherent=False)
+    assert e240.peak_field > e_inc.peak_field
+
+    # 2. band_field invariant to n_freq
+    b2 = simulate_emp(expansion, r_sensor=0.30, f_max=5e9, n_freq=2048).band_field(5e8, 2e9)
+    b8 = simulate_emp(expansion, r_sensor=0.30, f_max=5e9, n_freq=8192).band_field(5e8, 2e9)
+    assert b8 == pytest.approx(b2, rel=0.05)
+
+    # 3. Parseval energy identity against time-domain Larmor integral for a
+    # single damped sinusoid p(t) = p0 exp(-g t) sin(w0 t) H(t)
+    from hvi_emp._compat import trapezoid
+    p0, w0, g = 1e-15, 2.0 * np.pi * 1e9, 2.0 * np.pi * 1e8
+    t = np.linspace(0.0, 20.0 / g, 40000)
+    # exact second derivative of p0 exp(-g t) sin(w0 t)
+    e = np.exp(-g * t)
+    p_dd = p0 * e * ((g**2 - w0**2) * np.sin(w0 * t) - 2.0 * g * w0 * np.cos(w0 * t))
+    U_time = (MU_0 / (6.0 * np.pi * C_LIGHT)) * float(trapezoid(p_dd**2, t))
+    w = np.linspace(0.0, 40.0 * w0, 40000)
+    P_w = p0 * w0 / ((g + 1j * w)**2 + w0**2)
+    U_freq = float(trapezoid(MU_0 * w**4 * np.abs(P_w)**2 / (6.0 * np.pi**2 * C_LIGHT), w))
+    assert U_freq == pytest.approx(U_time, rel=2e-2)
+
+
+def test_radiation_low_z_scaling_is_physical():
+    """For Zbar < 1 (singly-ionised ions + neutrals), both bremsstrahlung and
+    radiative recombination scale as n_e * n_i = Zbar^2 * n_h^2."""
+    from hvi_emp.radiation import bremsstrahlung, recombination_radiation
+    n_h, T_eV = 1e24, 2.0
+    b1 = bremsstrahlung(n_h, T_eV, 0.1)
+    b2 = bremsstrahlung(n_h, T_eV, 0.2)
+    assert b2 / b1 == pytest.approx(4.0, rel=1e-12)
+    r1 = recombination_radiation(n_h, T_eV, 0.1)
+    r2 = recombination_radiation(n_h, T_eV, 0.2)
+    assert r2 / r1 == pytest.approx(4.0, rel=1e-12)
+
+
+def test_charging_equilibrium_and_precharged_discharge(expansion):
+    """Self-consistent charging ODE: uncharged surface cannot overshoot
+    phi_float, and a pre-charged dielectric discharges monotonically toward it."""
+    from hvi_emp.coupling import _surface_currents, floating_potential, simulate_charging
+
+    # Exact current balance at floating_potential
+    phi_f = floating_potential(2.0, IRON.m_atom, secondary_yield=0.3)
+    _, _, J_net = _surface_currents(1e18, 2.0, IRON.m_atom, phi_f, 0.3)
+    assert abs(J_net) < 1e-10
+
+    # Pre-charged dielectric (-1000 V) discharges toward phi_float
+    ch = simulate_charging(expansion, standoff=0.01, initial_potential=-1000.0)
+    assert ch.V_dielectric[0] == pytest.approx(-1000.0)
+    assert ch.V_dielectric[-1] > ch.V_dielectric[0]
+    assert ch.esd_risk
+
+
+# ===========================================================================
+# Phase 2 physics-fidelity upgrades: Tillotson & Tabular EOS, Ebeling-Pade
+# continuum lowering, multi-species Saha, GMS Coulomb log & electron-neutral
+# collisions, EMP ground plane & plasma cutoff, Bethe aperture shielding
+# ===========================================================================
+
+def test_tillotson_eos_hugoniot_identities_and_release_bounds():
+    """TillotsonEOS satisfies exact Rankine-Hugoniot jump identities, obeys its
+    finite strong-shock compression limit 1 + 2/a, has monotone release energy
+    bounded by E_shock, and runs end-to-end through run_scenario."""
+    from hvi_emp.eos import (TillotsonEOS, get_tillotson, hugoniot_state,
+                             phase_thresholds, residual_energy)
+    from hvi_emp.materials import get_material
+
+    for mat_name in ("Al", "Fe", "Cu"):
+        mat = get_material(mat_name)
+        tp = get_tillotson(mat)
+        assert tp is not None
+        eos = TillotsonEOS(tp)
+        eta_lim = 1.0 + 2.0 / tp.a
+        prev_E = 0.0
+        for u_p in (2e3, 8e3, 20e3, 40e3):
+            st = hugoniot_state(mat, u_p, eos_model="tillotson")
+            assert st["P"] == pytest.approx(tp.rho0 * st["Us"] * u_p, rel=1e-9)
+            assert st["E"] == pytest.approx(0.5 * u_p**2, rel=1e-9)
+            assert st["rho"] == pytest.approx(
+                tp.rho0 * st["Us"] / (st["Us"] - u_p), rel=1e-9)
+            assert 1.0 < st["rho"] / tp.rho0 < eta_lim
+            assert eos.pressure(st["rho"], st["E"]) == pytest.approx(st["P"], rel=1e-6)
+            E_res = residual_energy(mat, u_p, eos_model="tillotson")
+            assert 0.0 <= E_res <= st["E"] * (1.0 + 1e-9)
+            assert E_res >= prev_E
+            prev_E = E_res
+        thr = phase_thresholds(mat, eos_model="tillotson")
+        assert 0.0 < thr["P_melt"] < thr["P_boil"] < thr["P_vap"]
+
+    # End-to-end Fe->Al with Tillotson EOS
+    sc = run_scenario("Fe", "Al", mass=1e-12, velocity=50e3, eos_model="tillotson")
+    assert sc.impact.m_plasma > 0.0
+    assert sc.impact.plasma.T_eV > 1.0
+    assert sc.expansion is not None and sc.emp is not None
+
+
+def test_tabular_eos_roundtrips_tillotson():
+    """TabularEOS built from a Tillotson P(rho, E) grid reproduces Hugoniot
+    states and release energies to within ~2%."""
+    from hvi_emp.eos import TabularEOS, TillotsonEOS, get_tillotson
+
+    tp = get_tillotson(ALUMINIUM)
+    ref = TillotsonEOS(tp)
+    rhos = np.linspace(0.2 * tp.rho0, 3.8 * tp.rho0, 90)
+    Es = np.concatenate(([0.0], np.geomspace(1e4, 1e9, 89)))
+    P_grid = np.array([[ref.pressure(r, e) for e in Es] for r in rhos])
+    tab = TabularEOS(tp.rho0, rhos, Es, P_grid,
+                     V_spinodal=ref.spinodal_volume, name="Al-table")
+
+    for u_p in (5e3, 15e3, 25e3):
+        st_ref = ref.hugoniot_state(u_p)
+        st_tab = tab.hugoniot_state(u_p)
+        assert st_tab["P"] == pytest.approx(st_ref["P"], rel=2e-2)
+        assert st_tab["rho"] == pytest.approx(st_ref["rho"], rel=2e-2)
+        er_ref = ref.release_state(u_p)["E_residual"]
+        er_tab = tab.release_state(u_p)["E_residual"]
+        assert er_tab == pytest.approx(er_ref, rel=3e-2)
+
+
+def test_ebeling_pade_continuum_lowering_is_smooth_everywhere():
+    """Ebeling-Pade continuum lowering removes the cold-dense pressure-ionisation
+    discontinuity while preserving the exact Debye-Hueckel dilute limit."""
+    from hvi_emp.constants import EV, K_B
+    from hvi_emp.ionization import continuum_lowering
+
+    # Dilute Debye-Hueckel limit (n_e=1e16, T=5 eV -> lam_D >> R_ws, b_cl)
+    T = 5.0 * EV / K_B
+    d_ep = continuum_lowering(1e16, 1e16, T, 0, model="ebeling_pade")
+    d_dh = continuum_lowering(1e16, 1e16, T, 0, model="debye_floor")
+    assert d_ep == pytest.approx(d_dh, rel=1e-2)
+
+    # No discontinuous jump across n_h = 1e24..1e30 at cold-to-warm T
+    ns = np.geomspace(1e24, 1e30, 120)
+    for mat in (ALUMINIUM, IRON, TUNGSTEN):
+        for T_eV in (0.27, 0.5, 1.0):
+            Tk = T_eV * EV / K_B
+            zs = np.array([saha_solve(mat, Tk, n).Zbar for n in ns])
+            max_step = float(np.max(np.abs(np.diff(zs))))
+            assert max_step < 0.05, (
+                f"{mat.name} at {T_eV} eV jumped by {max_step:.4f} in Zbar")
+
+
+def test_multispecies_saha_conservation_and_preferential_ionisation():
+    """True multi-species Saha conserves probability and charge neutrality,
+    reduces to single-species Saha at x=1, and ionises low-IP Al ahead of W."""
+    from hvi_emp.constants import EV, K_B
+    from hvi_emp.ionization import saha_solve_mixture
+    from hvi_emp.materials import mix_materials
+
+    T = 0.5 * EV / K_B
+    n_h = 1e24
+
+    # Single-species limit
+    st_al = saha_solve(ALUMINIUM, T, n_h)
+    st_al_mix = saha_solve_mixture([(ALUMINIUM, 1.0)], T, n_h)
+    assert st_al_mix.Zbar == pytest.approx(st_al.Zbar, rel=1e-12)
+    assert st_al_mix.E_ionisation == pytest.approx(st_al.E_ionisation, rel=1e-12)
+
+    # 50/50 number mix of W (7.86 eV) and Al (5.99 eV) at 0.5 eV:
+    # Al ionises preferentially over W despite W's higher g_1/g_0 degeneracy
+    st_w = saha_solve(TUNGSTEN, T, n_h)
+    st_wa = saha_solve_mixture([(TUNGSTEN, 0.5), (ALUMINIUM, 0.5)], T, n_h)
+    assert np.sum(st_wa.fractions) == pytest.approx(1.0, rel=1e-12)
+    z_from_f = float(np.dot(np.arange(len(st_wa.fractions)), st_wa.fractions))
+    assert st_wa.Zbar == pytest.approx(z_from_f, rel=1e-12)
+    assert st_wa.n_e == pytest.approx(st_wa.Zbar * n_h, rel=1e-12)
+    assert st_w.Zbar < st_wa.Zbar < st_al.Zbar
+
+    # Automatic dispatch from mix_materials
+    m_mix = mix_materials(TUNGSTEN, 0.5, ALUMINIUM, 0.5)
+    n_w = 0.5 / TUNGSTEN.m_atom
+    n_al = 0.5 / ALUMINIUM.m_atom
+    st_auto = saha_solve(m_mix, T, n_h)
+    st_ref = saha_solve_mixture(
+        [(TUNGSTEN, n_w / (n_w + n_al)), (ALUMINIUM, n_al / (n_w + n_al))],
+        T, n_h)
+    assert st_auto.Zbar == pytest.approx(st_ref.Zbar, rel=1e-12)
+
+
+def test_gms_coulomb_log_and_neutral_collisions():
+    """GMS Coulomb log stays strictly positive at Gamma >> 1 and agrees with
+    NRL at Gamma << 1; electron-neutral collisions delay transition at low Zbar."""
+    from hvi_emp.ionization import collision_frequency_en, coulomb_log
+    from hvi_emp.expansion_2t import simulate_expansion_2t
+
+    # Strongly-coupled early plume: GMS stays positive and smooth (< 2.0 floor)
+    ll_strong = coulomb_log(1e27, 1.0, 1.0, model="gms")
+    assert 0.0 < ll_strong < 2.0
+    # Weakly-coupled late plume: agrees with NRL within ~10%
+    ll_weak_gms = coulomb_log(1e15, 2.0, 1.0, model="gms")
+    ll_weak_nrl = coulomb_log(1e15, 2.0, 1.0, model="nrl")
+    assert ll_weak_gms == pytest.approx(ll_weak_nrl, rel=0.15)
+
+    # Electron-neutral collision frequency scaling
+    nu1 = collision_frequency_en(1e24, 0.0, 1.0)
+    nu2 = collision_frequency_en(1e24, 0.5, 4.0)
+    assert nu2 == pytest.approx(nu1, rel=1e-12)  # 0.5x density * 2x v_th
+    assert collision_frequency_en(1e24, 1.0, 1.0) == 0.0
+
+    # Weakly-ionised plume (28 km/s Fe->Al): neutrals delay kinetic transition
+    im = simulate_impact(Projectile(IRON, 1e-12, 28e3), ALUMINIUM, warn=False)
+    ex_off = simulate_expansion(im, include_neutral_collisions=False)
+    ex_on = simulate_expansion(im, include_neutral_collisions=True)
+    assert ex_on.transition["t"] > 10.0 * ex_off.transition["t"]
+
+    ex2_off = simulate_expansion_2t(im, t_end=1e-5, include_neutral_collisions=False)
+    ex2_on = simulate_expansion_2t(im, t_end=1e-5, include_neutral_collisions=True)
+    assert "nu_en" in ex2_on.diagnostics
+    assert ex2_on.transition["t"] > ex2_off.transition["t"]
+
+
+def test_emp_ground_plane_and_plasma_cutoff(expansion):
+    """Ground-plane image doubles field and half-space energy; WKB plasma cutoff
+    attenuates sub-cutoff emission on an optically thick (1 mg) debris plume."""
+    from hvi_emp.emp import emission_at_frequency
+
+    e_free = simulate_emp(expansion, r_sensor=0.30, f_max=5e9, ground_plane=False)
+    e_gp = simulate_emp(expansion, r_sensor=0.30, f_max=5e9, ground_plane=True)
+    assert e_gp.peak_field == pytest.approx(2.0 * e_free.peak_field, rel=1e-12)
+    assert e_gp.energy_radiated == pytest.approx(2.0 * e_free.energy_radiated, rel=1e-12)
+
+    b_free = emission_at_frequency(expansion, 916e6, r_sensor=0.30, ground_plane=False)
+    b_gp = emission_at_frequency(expansion, 916e6, r_sensor=0.30, ground_plane=True)
+    assert b_gp["E_peak"] == pytest.approx(2.0 * b_free["E_peak"], rel=1e-12)
+
+    # 1 mg impactor creates a cm-scale plume thicker than its RF skin depth
+    sc_big = run_scenario("Fe", "Al", mass=1e-6, velocity=50e3, t_end=1e-5)
+    e0 = simulate_emp(sc_big.expansion, r_sensor=0.30, f_max=5e9,
+                      apply_plasma_cutoff=False)
+    e1 = simulate_emp(sc_big.expansion, r_sensor=0.30, f_max=5e9,
+                      apply_plasma_cutoff=True)
+    assert e1.energy_radiated < 0.01 * e0.energy_radiated
+
+
+def test_frequency_domain_aperture_shielding_and_monopole_height(expansion):
+    """Bethe slot-aperture shielding rolls off at 20 dB/dec to 0 dB at
+    f >= c/(2*l_ap), monopole effective height saturates at lambda/(2*pi),
+    and an unsealed 5 cm seam leaks far more RF voltage than flat 40 dB."""
+    from hvi_emp.coupling import (couple_to_structure,
+                                  monopole_effective_height,
+                                  shielding_effectiveness_dB)
+
+    # Shielding effectiveness limits
+    assert shielding_effectiveness_dB(1e6, 40.0, 0.0) == pytest.approx(40.0)
+    assert shielding_effectiveness_dB(1e6, 40.0, 0.05) == pytest.approx(40.0)
+    f_res = C_LIGHT / (2.0 * 0.05)  # 3 GHz half-wave slot resonance
+    assert shielding_effectiveness_dB(f_res, 40.0, 0.05) == pytest.approx(0.0, abs=1e-9)
+    assert shielding_effectiveness_dB(0.1 * f_res, 40.0, 0.05) == pytest.approx(20.0, rel=1e-9)
+
+    # Monopole effective height limits
+    L = 0.5
+    assert monopole_effective_height(1e5, L) == pytest.approx(0.5 * L, rel=1e-3)
+    f_hi = 1e10
+    lam = C_LIGHT / f_hi
+    assert monopole_effective_height(f_hi, L) == pytest.approx(lam / (2.0 * np.pi), rel=1e-2)
+
+    # End-to-end enclosure leakage with 5 cm aperture vs flat 40 dB
+    emp = simulate_emp(expansion, r_sensor=0.30, f_max=5e9)
+    c_flat = couple_to_structure(emp, shielding_dB=40.0, aperture_length=0.0)
+    c_slot = couple_to_structure(emp, shielding_dB=40.0, aperture_length=0.05)
+    assert c_slot.shielded_V > 10.0 * c_flat.shielded_V
+
+

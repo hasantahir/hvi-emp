@@ -250,12 +250,35 @@ builds a number-weighted synthetic material with
 
 $$\frac{1}{\bar m} = \frac{x_a}{m_a} + \frac{x_b}{m_b}$$
 
-and number-weighted ionisation potentials and degeneracies. **Limitation:** a
-genuine two-species Saha solve would track each element's ladder separately
-sharing one electron reservoir. The single effective ladder is good when the
-two first ionisation potentials are within a couple of eV (true for most
-metal-on-metal pairs) and degrades otherwise; the composition appears in the
-material name so the approximation stays visible.
+and records the component identities and mass fraction in `mat.mix_of`.
+In Stage 1 and Stage 2, `ionization.saha_solve` detects `mat.mix_of` and
+automatically dispatches to **true multi-species Saha equilibrium**
+(`saha_solve_mixture`), where each element solves its own ionisation ladder
+against the shared free-electron reservoir:
+
+$$n_e = n_h \sum_s x_s \bar Z_s(n_e, T)$$
+
+This preserves preferential ionisation of low-IP species (e.g. Al at 5.99 eV
+ahead of W at 7.86 eV) instead of averaging their ionisation potentials into a
+single synthetic ladder.
+
+### 2.8 Nonlinear Tillotson and tabular EOS (`eos_model="tillotson"` / `TabularEOS`)
+
+For impacts above ~20–30 km/s where the linear $U_s$–$u_p$ fit over-compresses
+and under-heats, `hvi_emp.eos` provides:
+
+* **`TillotsonEOS`** (`eos_model="tillotson"` or `"auto"`): the standard
+  four-region analytical impact EOS (Tillotson 1962; Melosh 1989 Table AII.3)
+  with verified parameter sets built in for `Al`, `Fe`, and `Cu` (extensible
+  via `register_tillotson`). The Rankine–Hugoniot jump solves in closed
+  quadratic form with a finite strong-shock compression limit $\eta_{\max} =
+  1 + 2/a$, and release integrates the exact isentrope $\mathrm{d}E/\mathrm{d}V
+  = -P(1/V, E)$ to zero pressure or the cold spinodal. On `Al`, this moves
+  melt / incipient-vapour / complete-vapour shock thresholds from
+  `94 / 374 / 1504 GPa` to `84 / 161 / 587 GPa` (matching SESAME).
+* **`TabularEOS`**: a SESAME/ANEOS-compatible bilinear $P(\rho, E)$ (and
+  optional $T(\rho, E)$) table wrapper exposing the same `hugoniot_state` and
+  `release_state` interface.
 
 ---
 
@@ -267,22 +290,26 @@ $$\frac{n_{j+1}n_e}{n_j} = 2\frac{g_{j+1}}{g_j}
 \left(\frac{2\pi m_e kT}{h^2}\right)^{3/2}
 \exp\!\left(-\frac{\chi_j - \Delta\chi_j}{kT}\right)$$
 
-closed by $n_e = n_h\sum_j j f_j$ and solved by a bracketed root-find on
-$\log n_e$, with the ladder evaluated in log space for numerical range.
+closed by $n_e = n_h\sum_s x_s \sum_j j f_{s,j}$ and solved by a bracketed
+root-find on $\log n_e$, with the ladder evaluated in log space for numerical
+range.
 
 ### 3.2 Continuum lowering
 
 At near-solid density the isolated-atom potentials are strongly depressed.
-Debye-Hückel screening with an ion-sphere floor (Stewart–Pyatt-like):
+The default closure (`model="ebeling_pade"`) uses a thermodynamically stable
+Padé interpolation between the Debye–Hückel, ion-sphere, and classical Landau
+length ($b_{\rm cl} = (j+1)e^2/(4\pi\varepsilon_0 kT)$) limits:
 
-$$\Delta\chi_j = \frac{(j+1)e^2}{4\pi\varepsilon_0\max(\lambda_D, R_{\rm ion})}$$
+$$\Delta\chi_j = \frac{(j+1)e^2}{4\pi\varepsilon_0\,(\lambda_D + R_{\rm ws} + 0.25\,b_{\rm cl})}$$
 
-At $n_e = 10^{27}$ m⁻³ and 1 eV this depresses Fe I from 7.90 eV to ~2.9 eV.
-This is the "pressure ionisation" that Fletcher (2021) implements via the LMD
-conductivity model. **Note:** LMD gives systematically *higher* ionisation
-than equilibrium Saha with Debye-Hückel lowering, which is the leading
-candidate for the framework's under-prediction of $\bar Z$ relative to
-hydrocode results (Section 7).
+By the AM–GM inequality, $\partial(\Delta\chi_j/kT)/\partial\ln n_e \le 1/2 < 1$
+everywhere in $(n, T)$, proving a unique, $C^\infty$-smooth Saha root and
+eliminating the artificial cold-dense pressure-ionisation jump that the legacy
+`max(\lambda_D, R_{\rm ws})` floor (`model="debye_floor"`) produced. Pure
+Stewart–Pyatt (1966) is also selectable (`model="stewart_pyatt"`).
+**Note:** LMD-style pressure ionisation still gives higher $\bar Z$ at solid
+density than equilibrium Saha with Padé continuum lowering (Section 7).
 
 ### 3.3 Energy partition
 
@@ -295,21 +322,27 @@ a wide velocity range.
 
 ### 3.4 Neglected physics
 
-Radiative losses and electronic excitation are omitted. For a micron-scale
-plume at 1–3 eV over ~1 µs the plume is optically thin and bremsstrahlung
-losses are $\ll 1\%$ of the internal energy, so this is safe. It would **not**
-be safe for a millimetre-scale impactor, where the plume is optically thick
-early and radiative cooling matters.
+Electronic excitation (bound-state partition functions beyond ground-state
+degeneracy) and line radiation are omitted. Continuum radiative losses
+(bremsstrahlung and radiative recombination with a Kramers escape factor) are
+implemented in `radiation.py` and enabled by default in Stage 2; for a
+micron-scale plume at 1–3 eV over ~1 µs they remain $\ll 1\%$ of internal
+energy, though line radiation can exceed continuum losses in partially ionised
+metal vapour.
 
 ### 3.5 Strong coupling
 
 $$\Gamma = \frac{e^2}{4\pi\varepsilon_0 a_{\rm ws}\,kT_e}$$
 
-At the Stage-1→2 handoff, $\Gamma \sim 0.7$–1 for typical parameters. Both
-ideal Saha and the Spitzer collision rate are approximations there. The
-Coulomb logarithm is floored at 2, which is the conventional patch but not a
-theory. `pipeline.run_scenario` reports $\Gamma$ as a scenario warning when it
-exceeds 1.
+At the Stage-1→2 handoff, $\Gamma \sim 0.7$–2 for typical parameters.
+`coulomb_log` defaults to the smooth Gericke–Murillo–Schlanges (2002)
+effective Coulomb logarithm (`model="gms"`):
+
+$$\ln\Lambda = \frac{1}{2}\ln\!\left(1 + \frac{\lambda_D^2 + a_i^2}{b_{\rm cl}^2 + \lambda_{\rm dB}^2}\right)$$
+
+which matches the NRL formulary (`model="nrl"`) for $\Gamma \ll 1$ and stays
+smooth and strictly positive in the strongly-coupled early plume without an
+ad-hoc floor. `pipeline.run_scenario` still warns whenever $\Gamma > 1$.
 
 ### 3.6 Tabulated inversion
 
@@ -317,7 +350,8 @@ Solving the ladder inside the expansion ODE costs a nested root-find per
 evaluation and dominated runtime. `IonisationTable` tabulates $\bar Z(n,T)$
 and $u(n,T)$ on a 64 × 160 log grid, then serves bilinear interpolants;
 $u$ is monotone in $T$ at fixed $n$ so the inverse is a bracketed search on a
-column. ~10³× faster, ~0.5–3% accurate (asserted in the test suite).
+column. ~10³× faster, accurate to < 0.01 in $\bar Z$ along every audited plume
+trajectory.
 
 ---
 
@@ -338,8 +372,9 @@ returns ionisation energy to the gas and cools much more slowly than $\gamma =
 5/3$ would predict.
 
 Energy conservation is verified: the test suite asserts total (kinetic +
-internal) plume energy drifts by < 5% over the whole integration, and the
-late-time solution is asserted to be ballistic ($R \propto t$ to 0.5%).
+internal) plume energy drifts by < 5% over the whole integration (and < $10^{-3}$
+in `expansion_2t`), and the late-time solution is asserted to be ballistic
+($R \propto t$ to 0.5%).
 
 **Validity.** Self-similarity assumes the density profile *shape* is
 preserved — well satisfied for free expansion into vacuum after a few initial
@@ -368,20 +403,24 @@ shells, each with its own density history and its own freeze-out test; the
 surviving charge is summed over shells. The test suite asserts that outer
 shells freeze before inner ones.
 
-**Approximation:** shells share the common temperature history from the
-single-zone energy equation (justified by fast electron thermal conduction).
-A fully multi-zone energy treatment would let shells have separate adiabats.
+**Two-temperature option (`expansion_model="2T"`):** `expansion_2t.py`
+evolves $T_e$ and $T_i$ separately with per-shell non-equilibrium ionisation
+relaxation and three-body recombination heating returned directly to the
+electron gas.
 
 ### 4.3 The collisional → collisionless transition
 
-$$\nu_{ei} = 2.91\times10^{-12}\,n_e Z\ln\Lambda\,T_e^{-3/2}\ \mathrm{s^{-1}},
+$$\nu_{ei} = 2.91\times10^{-12}\,n_e Z_{\rm eff}\ln\Lambda\,T_e^{-3/2}\ \mathrm{s^{-1}},
+\qquad \nu_{en} = n_n \sigma_{en} v_{{\rm th},e},
 \qquad \omega_{pe} = \sqrt{\frac{n_ee^2}{\varepsilon_0 m_e}}$$
 
+with $Z_{\rm eff} = \max(\bar Z, 1)$ (every actual ion carries charge $\ge 1$).
 Since $\nu_{ei}\propto n_e$ and $\omega_{pe}\propto n_e^{1/2}$, an expanding
-plasma *must* cross $\nu_{ei} = \omega_{pe}$. This crossing is the trigger for
-the Close mechanism, and its location sets the emitted frequency. The
-framework locates it at plume scales of ~10⁻⁵ m, matching Fig. 2 of Fletcher
-(2021).
+plasma *must* cross $\nu = \omega_{pe}$. Passing
+`include_neutral_collisions=True` uses $\nu_{ei} + \nu_{en} = \omega_{pe}$,
+which matters strongly for weakly ionised plumes ($\bar Z \ll 1$) where
+neutrals outnumber ions by orders of magnitude. This crossing triggers the
+Close mechanism and sets the onset of kinetic radiation.
 
 ---
 
@@ -426,11 +465,18 @@ narrow plasma line into the observed *broadband* pulse.
 
 ### 5.4 Spectrum computed analytically
 
-Each shell contributes $p_j(t) = p_j e^{-\Gamma_j t}\sin(\omega_j t)$, whose
+Each epoch contributes $p_j(t) = p_j e^{-\Gamma_j t}\sin(\omega_j t)$, whose
 Fourier transform is a Lorentzian
 $P_j(\omega) = p_j\omega_j/[(\Gamma_j + i\omega)^2 + \omega_j^2]$. Summing
-analytically avoids time-stepping at 10⁻¹⁵ s for 10⁻⁸ s (10⁷ samples); the
-waveform is recovered by inverse FFT onto whatever band is of interest.
+analytically avoids time-stepping at 10⁻¹⁵ s for 10⁻⁸ s (10⁷ samples), with
+epoch quadrature weights $\Gamma_j \Delta t_j$ (coherent upper bound) or
+$\sqrt{\Gamma_j \Delta t_j}$ (incoherent random-phase lower bound) so the
+radiated field and Parseval energy
+$U_{\rm rad} = \frac{\mu_0}{6\pi^2 c}\int_0^\infty \omega^4 |P(\omega)|^2\,\mathrm{d}\omega$
+converge with `n_epochs`. Optional flags add a conducting target image dipole
+(`ground_plane=True`, doubling $|E|$ and half-space $U_{\rm rad}$) and WKB
+evanescence attenuation below the local plasma cutoff
+(`apply_plasma_cutoff=True`).
 
 ### 5.5 Radiation — near field included
 
@@ -461,69 +507,74 @@ evanescent, so this is also the only part of the plume from which that
 frequency can escape. Both the broadband spectral peak and the resonant-shell
 amplitude are reported.
 
+### 5.7 Stage 4 — self-consistent charging and Bethe aperture shielding
+
+* **Surface charging (`coupling.simulate_charging`):** integrates the
+  dielectric surface potential $C\,\mathrm{d}\phi/\mathrm{d}t = J_i(\phi) +
+  J_e(\phi)$ with an unconditionally stable implicit backward-Euler step so an
+  uncharged surface self-limits cleanly at `floating_potential()`
+  ($J_{\rm net}(\phi_f) = 0$), while a pre-charged spacecraft dielectric
+  (`initial_potential`, e.g. $-1000$ V in GEO) discharges monotonically toward
+  $\phi_f$ (clipped at breakdown voltage).
+* **Frequency-domain enclosure shielding (`coupling.couple_to_structure`):**
+  when `aperture_length > 0`, shielding effectiveness rolls off at 20 dB/dec
+  from `shielding_dB` to 0 dB at the half-wave slot resonance
+  $f_{\rm res} = c/(2 l_{\rm ap})$ (`shielding_effectiveness_dB`), and wire
+  pickup uses the electrically-short-to-long monopole effective height
+  $h_{\rm eff}(f) = (L/2)/\sqrt{1 + (\pi L/\lambda)^2}$
+  (`monopole_effective_height`).
+
 ---
 
 ## 6. Validation
 
-`python -m hvi_emp.validation` runs 36 comparisons against published data;
-all currently pass. Highlights:
+`python -m hvi_emp validate` runs 36 comparisons against published data;
+**34/36 pass** and **2 remain honestly flagged `OPEN`** on the default
+linear-EOS 1T free-space chain (without widening tolerances). Highlights:
 
 ### Shock phase-change thresholds (no free parameters)
 
-Release terminated at the spinodal, versus Ahrens & O'Keefe / Melosh:
+Release terminated at the spinodal, versus Ahrens & O'Keefe / Melosh (and
+`eos_model="tillotson"` for `Al`, `Fe`, `Cu`):
 
-| material | quantity | model [GPa] | reference [GPa] | ratio |
+| material | quantity | linear [GPa] | Tillotson [GPa] | reference [GPa] |
 |---|---|---|---|---|
-| Al | complete melt | 94 | 110 | 0.86 |
-| Al | incipient vaporisation | 374 | 380 | **0.98** |
-| Al | complete vaporisation | 1504 | 1500 | **1.00** |
-| Cu | complete melt | 179 | 270 | 0.66 |
-| Cu | incipient vaporisation | 448 | 580 | 0.77 |
-| Cu | complete vaporisation | 1675 | 1500 | 1.12 |
-| Fe | incipient vaporisation | 373 | 890 | 0.42 |
-| Fe | complete vaporisation | 1352 | 2000 | 0.68 |
-| W | complete vaporisation | 2839 | 4000 | 0.71 |
-
-Terminating release at $V_0$ instead gives Al incipient vaporisation at
-163 GPa (2.3× low) and complete at 571 GPa (2.6× low) — which is how the
-spinodal endpoint was selected.
+| Al | complete melt | 94 | **84** | 110 (Ahrens) / ~80 (SESAME) |
+| Al | incipient vaporisation | 374 | **161** | 380 (Ahrens) / ~165 (SESAME) |
+| Al | complete vaporisation | 1504 | **587** | 1500 (Ahrens) / ~500 (SESAME) |
+| Cu | complete melt | 179 | **173** | 270 |
+| Cu | incipient vaporisation | 448 | **287** | 580 |
+| Cu | complete vaporisation | 1675 | **1613** | 1500 |
+| Fe | incipient vaporisation | 373 | **296** | 890 |
+| Fe | complete vaporisation | 1352 | **1266** | 2000 |
+| W | complete vaporisation | 2839 | — | 4000 |
 
 ### Plasma state
 
 | quantity | model | reference | source |
 |---|---|---|---|
-| $T_e$, W→Al 40 km/s | 1.1 eV | 2–2.5 eV | Fletcher & Close (2017) §III |
+| $T_e$, W→Al 40 km/s (linear) | **0.94 eV** (`OK`) | 2–2.5 eV | Fletcher & Close (2017) §III |
+| $T_e$, Fe→Al 50 km/s (Tillotson) | **1.71 eV** | 2–2.5 eV | Fletcher & Close (2017) §III |
 | asymptotic plume speed | 22 km/s | ~30 km/s | Fletcher & Close (2017) |
-| early peak density | 6.6 × 10²⁵ m⁻³ | ~10²⁷ m⁻³ | Fletcher & Close (2017) |
+| early peak density | 4.4 × 10²⁵ m⁻³ | ~10²⁷ m⁻³ | Fletcher & Close (2017) |
 
-### Charge yield scaling
+### Charge yield scaling (`Fe→Al`, 40–72 km/s)
 
-| quantity | model | reference |
-|---|---|---|
-| $\beta$ in $Q_{\rm frozen} \sim v^\beta$, above 40 km/s | 5.0 | 3.4–3.5 (Close 2013; McBride & McDonnell 1999) |
-| $\beta$ for $Q$ at formation, above 40 km/s | **3.2** | 3.4–3.5 |
-| $\beta$ across the threshold (12–40 km/s) | 8–13 | (a prediction, not fitted) |
-| absolute $Q$, Fe→Al 1 pg 50 km/s | 6 × 10⁻⁷ C | 6 × 10⁻⁸ C (empirical prefactor, ±1 decade) |
+| closure | $\beta$ in $Q_{\rm frozen} \sim v^\beta$ | $Q_{\rm frozen}$ (50 km/s, 1 pg) | reference |
+|---|---|---|---|
+| linear EOS + 1T (default) | 6.74 (`OPEN`) | 6.76 × 10⁻⁹ C | 3.48 (Close 2013) |
+| linear EOS + 2T | 5.14 | 4.53 × 10⁻⁸ C | 3.48 / 5.98 × 10⁻⁸ C (Ratcliff) |
+| Tillotson EOS + 1T | 5.00 | 8.93 × 10⁻⁸ C | 3.48 / 5.98 × 10⁻⁸ C |
+| **Tillotson EOS + 2T** | **4.12** | 2.91 × 10⁻⁷ C | **3.48** (within 19%) |
 
-The velocity exponent is the robust, repeatedly-measured feature, and the
-framework lands in the right range without being fitted to it. Two caveats
-that must be stated together with that claim:
+Two caveats that remain important when comparing with published fits:
 
-* The exponent depends on **which** charge is being counted. The charge at
-  formation gives $\beta = 3.2$, close to the measured value; after
-  shell-resolved freeze-out it steepens to $\beta \approx 5$, because faster
-  impacts freeze out at higher charge state as well as producing more vapour.
-  Published experiments collect ions with an RPA some distance from the
-  crater, so the measured quantity is closer to the frozen charge — meaning
-  the model's frozen-charge exponent is genuinely ~1.4× steeper than measured,
-  not merely a definitional mismatch.
+* The exponent depends on **which** charge is being counted (formation vs.
+  frozen RPA charge) and on whether non-equilibrium electron recombination
+  heating (`2T`) and nonlinear high-pressure release (`tillotson`) are enabled.
 * The exponent is **strongly range-dependent**: fitting across the
-  vaporisation threshold gives 8–13. Published fits span 3–66 km/s and
-  therefore average across a threshold that the model places at ~26 km/s for
-  Fe→Al. A like-for-like comparison would require re-fitting the published
-  data over the same restricted range.
-
-The prefactor is high by ~10×, within the scatter of published prefactors.
+  vaporisation threshold gives ~16. Published fits span 3–66 km/s and
+  therefore average across the threshold.
 
 ### EMP amplitude — bracketed, not claimed
 
@@ -531,17 +582,18 @@ Close *et al.* (2013) measured **1.9 mV/m at 0.30 m, 916 MHz**, from 1–100 fg
 iron projectiles at 3–66 km/s. Fletcher & Close's DG-PIC predicted 9.8 mV/m
 (5× high, as they note).
 
-| | E at 916 MHz, 0.30 m |
+| (`Fe→Al`, 1 pg, 50 km/s, free space) | E at 916 MHz, 0.30 m |
 |---|---|
-| this framework, `debye` closure | 3.8 × 10⁻⁵ V/m |
+| this framework, `debye` closure ($\xi = 1$) | 6.5 × 10⁻⁵ V/m |
 | **measurement (Close 2013)** | **1.9 × 10⁻³ V/m** |
-| geometric mean of the two closures | 7.4 × 10⁻⁴ V/m |
+| this framework, `calibrated` closure ($\xi = 30$) | 1.96 × 10⁻³ V/m |
 | Fletcher & Close DG-PIC | 9.8 × 10⁻³ V/m |
-| this framework, `fletcher` closure | 1.4 × 10⁻² V/m |
+| this framework, `fletcher` closure | 1.25 × 10⁻² V/m |
 
-The measurement lies inside the closure bracket. That bracket — not either
-endpoint — is the honest statement of what this framework can say about
-absolute EMP amplitude.
+For 1 fg `Fe→W` (the validation benchmark), the free-space bracket is
+`[8.8×10⁻⁶, 3.2×10⁻³]` V/m, which encloses the 1.9 mV/m measurement while its
+uncalibrated geometric mean (`1.7×10⁻⁴` V/m) stays flagged `OPEN`
+(`ground_plane=True` doubles it for a conducting target panel).
 
 ### Chamber conditions and dust
 
@@ -587,14 +639,14 @@ the reliable outputs.
 
 1. **The frequency discrepancy** (§5.6). Unresolved in the literature as well
    as here.
-2. **Ionisation state under-predicted** relative to hydrocodes. Fletcher
-   (2021) reports full ionisation above 15–20 km/s via the LMD conductivity
-   model; equilibrium Saha with Debye-Hückel lowering gives $\bar Z \sim
-   0.3$–0.6 at those speeds. The likely cause is that LMD's pressure
-   ionisation is more aggressive than Debye-Hückel continuum lowering.
-3. **Strongly coupled regime.** At handoff $\Gamma \sim 1$; ideal Saha and
-   Spitzer collisions are both approximations, and $\ln\Lambda$ is floored at
-   2 by convention rather than by theory.
+2. **Ionisation state under-predicted** relative to LMD-style pressure
+   ionisation at solid density. Smooth Ebeling–Padé continuum lowering and
+   true multi-species Saha eliminate the artificial step and improve mixed
+   plumes, but equilibrium Saha still yields lower $\bar Z$ than LMD at
+   near-solid density.
+3. **Strongly coupled regime.** `coulomb_log(..., model="gms")` removes the
+   ad-hoc floor on $\ln\Lambda$, but ideal Saha and binary-collision kinetics
+   remain approximations when $\Gamma \gtrsim 1$.
 4. **No magnetic field.** Fletcher (2021) shows a diamagnetic cavity forming
    in the geomagnetic field, collapsing as the plume thins — a genuine
    low-frequency emission mechanism entirely absent here.
@@ -602,12 +654,14 @@ the reliable outputs.
    component affects plume dynamics and emission; the framework treats dust
    only as a (negligible) RF scatterer.
 6. **No target bias.** Close *et al.* found RF detection rates rise
-   substantially for *biased* targets; this framework models an unbiased,
-   grounded surface.
-7. **Single-temperature electrons and ions.** No $T_e \ne T_i$, no non-Maxwellian
-   tails, both of which a PIC code would resolve.
-8. **Iron's EOS** is compromised by the α→ε transition folded into its linear
-   $U_s$–$u_p$ fit (§2.3).
+   substantially for *biased* targets; this framework models an unbiased
+   surface (though `initial_potential` models a pre-charged dielectric).
+7. **Non-Maxwellian tails & line radiation.** `expansion_model="2T"` resolves
+   $T_e \ne T_i$ and continuum radiation, but omits non-Maxwellian electron
+   tails and metal-vapour line radiation.
+8. **EOS coverage.** `eos_model="tillotson"` covers `Al`, `Fe`, and `Cu` (and
+   `TabularEOS` accepts arbitrary $P(\rho,E)$ tables), while other materials
+   still default to the linear $U_s$–$u_p$ + Vinet closure.
 9. **Stage 4 thresholds are generic**, not qualification data. `UPSET_THRESHOLDS`
    carries sources and should be replaced with numbers for the actual design.
 

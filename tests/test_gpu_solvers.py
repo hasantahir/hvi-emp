@@ -313,6 +313,21 @@ def test_picongpu_grid_is_honest_about_unresolved_debye_lengths():
     assert thin.grid()["debye_resolved"]
 
 
+def test_picongpu_debye_length_matches_warpx_and_formulary():
+    """Regression: PIConGPUConfig.lambda_debye multiplied T_eV by K_PER_EV
+    before calling debye_length(n_e, T_eV), inflating lambda_D by 107.7x."""
+    from hvi_emp.ionization import debye_length
+    from hvi_emp.solvers.warpx_stage3 import WarpXEMPConfig
+
+    n_e0, T_eV = 1e16, 2.0
+    p_cfg = PIConGPUConfig(n_e0=n_e0, T_eV=T_eV)
+    w_cfg = WarpXEMPConfig(n_e0=n_e0, T_eV=T_eV, R_plume=1e-2,
+                           v_drift=2e4, m_ion=p_cfg.m_ion)
+    expected = debye_length(n_e0, T_eV)
+    assert p_cfg.lambda_debye == pytest.approx(expected, rel=1e-12)
+    assert p_cfg.lambda_debye == pytest.approx(w_cfg.lambda_De, rel=1e-12)
+
+
 def test_picongpu_warns_when_the_ion_drift_vanishes_in_single_precision():
     """gamma - 1 for a 20 km/s ion is ~2e-9, below float32 epsilon.
 

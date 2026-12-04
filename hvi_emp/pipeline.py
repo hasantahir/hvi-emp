@@ -77,19 +77,25 @@ def run_scenario(projectile_material: str | Material,
                  n_decay: float = 2.0,
                  core_scale: float = 1.0,
                  plume_expansion_factor: float = 3.0,
+                 eos_model: str = "linear",
                  t_end: float | None = None,
                  expansion_model: str = "1T",
                  aspect0: float = 0.5,
+                 include_neutral_collisions: bool = False,
                  r_sensor: float = 0.30,
                  theta_deg: float = 90.0,
                  f_max: float = 5.0e9,
                  separation_factor: float = 1.0,
                  closure: str = "debye",
+                 ground_plane: bool = False,
+                 apply_plasma_cutoff: bool = False,
                  bands: tuple = (315e6, 916e6),
                  standoff: float = 0.10,
+                 initial_potential: float = 0.0,
                  loop_area: float = 1.0e-2,
                  wire_length: float = 0.10,
                  shielding_dB: float = 40.0,
+                 aperture_length: float = 0.0,
                  verbose: bool = False) -> Scenario:
     """Run the full chain for one impact.
 
@@ -103,22 +109,33 @@ def run_scenario(projectile_material: str | Material,
         Impact speed [m/s].
     angle_deg : float
         Incidence angle from the surface normal [deg].
+    eos_model : {"linear", "tillotson", "auto"}
+        Stage-1 equation of state. Default ``"linear"`` (linear Us-Up + Vinet);
+        pass ``"tillotson"`` or ``"auto"`` for the curved high-velocity
+        Tillotson EOS where verified constants exist.
     expansion_model : {"1T", "2T"}
         Stage-2 closure. ``"1T"`` forces T_e = T_i and applies freeze-out as a
         post-process; ``"2T"`` evolves T_e and T_i separately with
         non-equilibrium ionisation.
-
     aspect0 : float
         Initial plume R_z/R_r. Calibrated against the measured cosine
         angular law, not derived; 1.0 gives an isotropic plume, which the
         measurement excludes. See `expansion.simulate_expansion`.
-
-        ``"2T"`` is the more defensible physics -- electrons and ions
-        demonstrably decouple during the freeze-out window -- and it brings
-        the charge-yield exponent from 6.70 to 3.65 against 3.48 measured,
-        which is the framework's largest open discrepancy. It is **not** the
-        default only because it is ~5x slower and changes every downstream
-        number; see `docs/PHYSICS_AUDIT.md`. Prefer it for quantitative work.
+    include_neutral_collisions : bool
+        Include electron-neutral collisions (nu_en) alongside Coulomb
+        collisions (nu_ei) when locating the collisionless transition.
+    ground_plane : bool
+        Include the 2x conducting target-panel image dipole enhancement in
+        Stage 3.
+    apply_plasma_cutoff : bool
+        Apply WKB plasma-cutoff attenuation (`propagation.transmission`) to
+        Stage-3 EMP spectra.
+    initial_potential : float
+        Pre-existing dielectric potential [V] relative to ground before plume
+        arrival (for modelling plasma-triggered ESD on pre-charged surfaces).
+    aperture_length : float
+        Largest enclosure seam/slot aperture length [m] for frequency-dependent
+        shielding roll-off in Stage 4 (0.0 = flat ``shielding_dB``).
 
     Returns
     -------
@@ -139,15 +156,16 @@ def run_scenario(projectile_material: str | Material,
     proj = Projectile(pm, mass=mass, velocity=velocity, angle_deg=angle_deg)
     imp = simulate_impact(proj, tm, n_decay=n_decay, core_scale=core_scale,
                           plume_expansion_factor=plume_expansion_factor,
-                          warn=False)
+                          eos_model=eos_model, warn=False)
     sc = Scenario(impact=imp)
 
     # --- validity flags ---------------------------------------------------
-    if proj.v_normal > min(pm.us_up_valid_to, tm.us_up_valid_to) * 2.0:
+    if (eos_model == "linear"
+            and proj.v_normal > min(pm.us_up_valid_to, tm.us_up_valid_to) * 2.0):
         sc.warnings.append(
             f"impact speed {velocity/1e3:.0f} km/s is far beyond the validated "
-            "linear Us-Up range; substitute a tabular (SESAME/ANEOS) EOS for "
-            "quantitative work")
+            "linear Us-Up range; pass eos_model='tillotson'/'auto' or "
+            "substitute a tabular (SESAME/ANEOS) EOS for quantitative work")
     if angle_deg > 60.0:
         sc.warnings.append(
             f"incidence {angle_deg:.0f} deg from normal: the normal-component "
@@ -160,15 +178,10 @@ def run_scenario(projectile_material: str | Material,
         return sc
 
     # --- Stage 2 ----------------------------------------------------------
-    sc.expansion = _expand(imp, t_end=t_end, aspect0=aspect0)
+    exp_kw = dict(aspect0=aspect0,
+                  include_neutral_collisions=include_neutral_collisions)
+    sc.expansion = _expand(imp, t_end=t_end, **exp_kw)
 
-    # If the caller did not pin t_end, make sure the integration window is
-    # long enough for the plume to reach the resonant density of the lowest
-    # requested antenna band.  Without this the narrowband comparison -- the
-    # headline result -- silently reports "resonant density never reached",
-    # because the auto-scaled default window stops while the plume is still
-    # orders of magnitude too dense.  Asymptotically the plume is ballistic,
-    # so n_e ~ t^-3 and the required window follows in closed form.
     if t_end is None and bands:
         from .emp import resonant_density
         n_needed = min(resonant_density(f) for f in bands)
@@ -178,8 +191,7 @@ def run_scenario(projectile_material: str | Material,
             t_req = t_now * (n_final / n_needed) ** (1.0 / 3.0) * 3.0
             t_req = min(t_req, MAX_AUTO_T_END)
             if t_req > t_now:
-                sc.expansion = _expand(imp, t_end=t_req,
-                                       aspect0=aspect0)
+                sc.expansion = _expand(imp, t_end=t_req, **exp_kw)
                 if float(sc.expansion.n_e[-1]) > n_needed:
                     sc.warnings.append(
                         f"integration window capped at {MAX_AUTO_T_END:.1e} s; "
@@ -190,8 +202,7 @@ def run_scenario(projectile_material: str | Material,
         sc.warnings.append(
             f"initial coupling parameter Gamma = "
             f"{sc.expansion.Gamma_coupling[0]:.2f} > 1: the plasma starts "
-            "strongly coupled, where ideal Saha and the Spitzer collision "
-            "rate are both approximations")
+            "strongly coupled, where ideal Saha is an approximation")
     if not sc.expansion.transition:
         sc.warnings.append(
             "no collisional->collisionless transition inside the integration "
@@ -202,16 +213,20 @@ def run_scenario(projectile_material: str | Material,
     sc.emp = simulate_emp(sc.expansion, r_sensor=r_sensor,
                           theta_deg=theta_deg, f_max=f_max,
                           separation_factor=separation_factor,
-                          closure=closure)
+                          closure=closure, ground_plane=ground_plane,
+                          apply_plasma_cutoff=apply_plasma_cutoff)
     sc.bands = {f: emission_at_frequency(
         sc.expansion, f, r_sensor=r_sensor, theta_deg=theta_deg,
-        separation_factor=separation_factor, closure=closure) for f in bands}
+        separation_factor=separation_factor, closure=closure,
+        ground_plane=ground_plane) for f in bands}
 
     # --- Stage 4 ----------------------------------------------------------
-    sc.charging = simulate_charging(sc.expansion, standoff=standoff)
+    sc.charging = simulate_charging(sc.expansion, standoff=standoff,
+                                    initial_potential=initial_potential)
     sc.coupling = couple_to_structure(sc.emp, loop_area=loop_area,
                                       wire_length=wire_length,
-                                      shielding_dB=shielding_dB)
+                                      shielding_dB=shielding_dB,
+                                      aperture_length=aperture_length)
     sc.anomaly = anomaly_assessment(sc.charging, sc.coupling)
 
     if verbose:

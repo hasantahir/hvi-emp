@@ -40,13 +40,13 @@ geometry and non-ideal MHD behind a single CMake flag, PIConGPU is GPU-native
 with probe particles that stand in for a physical antenna. Every bridge
 writes complete, runnable inputs whether or not its solver is installed.
 
-**→ [`docs/PHYSICS_AUDIT.md`](docs/PHYSICS_AUDIT.md) — 516 invariant checks**
-(`python scripts/physics_audit.py`), the **seven** real physics bugs they
-caught — three in Stage 1, two in the two-temperature Stage 2, two in the
-plume geometry — and the open discrepancy that is deliberately *not* hidden by widening a tolerance.
+**→ [`docs/PHYSICS_AUDIT.md`](docs/PHYSICS_AUDIT.md) — 562 invariant checks**
+(`python scripts/physics_audit.py`), the **fourteen** real physics bugs they
+caught across Stages 1–4 and solver bridges, and the open discrepancies that
+are deliberately *not* hidden by widening a tolerance.
 
 **→ [`docs/EMP_UNCERTAINTY.md`](docs/EMP_UNCERTAINTY.md) — the amplitude
-accuracy problem**, why the 184× bracket is a single parameter, what
+accuracy problem**, why the ~191× bracket is a single parameter, what
 calibrating it buys and costs, and the PIC run that would settle it.
 
 **→ [`docs/WORKFLOW.md`](docs/WORKFLOW.md) — config, validation, HPC.**
@@ -134,23 +134,32 @@ print(sc.summary())
 ```
 Impact: Fe (1.000e-12 kg, 3.12 um radius) -> Al at 50.0 km/s, 0 deg from normal
   peak shock pressure         4312.8 GPa
-  vapour mass (total)      3.140e-12 kg (3.14 x m_proj)
-  plasma mass (superheat)  1.552e-12 kg (1.552 x m_proj)
-  plasma temperature            1.03 eV
-  mean charge state Zbar       0.245
-  free charge Q            1.033e-06 C
+  vapour mass (total)      2.592e-12 kg (2.59 x m_proj)
+  plasma mass (superheat)  1.150e-12 kg (1.150 x m_proj)
+  plasma temperature            1.17 eV
+  mean charge state Zbar       0.105
+  free charge Q            2.928e-07 C
 ...
-  asymptotic v_z               28.07 km/s
-  frozen charge Q         2.434e-08 C (Zbar_eff = 0.003)
+  asymptotic v_z               27.56 km/s
+  frozen charge Q         6.799e-09 C (Zbar_eff = 0.002)
 ...
 Narrowband response (resonant-shell model):
-     315.0 MHz  E = 5.655e-05 V/m
-     916.0 MHz  E = 1.289e-04 V/m
+     315.0 MHz  E = 2.998e-05 V/m
+     916.0 MHz  E = 6.521e-05 V/m
 ```
 
-Add `expansion_model="2T"` for the two-temperature Stage 2 — slower, but the
-better physics and the one that reproduces the measured charge-yield exponent
-(see below).
+For higher-fidelity physics without changing any code, opt into:
+
+* `eos_model="tillotson"` (or `"auto"`) — nonlinear Tillotson EOS with exact
+  isentropic release ODE for `Al`, `Fe`, `Cu` (plus `TabularEOS` for
+  SESAME/ANEOS tables),
+* `expansion_model="2T"` — two-temperature non-equilibrium Stage 2
+  ($T_e \neq T_i$),
+* `include_neutral_collisions=True` — electron–neutral momentum transfer in
+  weakly ionised plumes,
+* `ground_plane=True` / `apply_plasma_cutoff=True` — conducting-panel image
+  dipole and WKB evanescence cutoff,
+* `aperture_length=0.05` — Bethe slot-aperture shielding roll-off in Stage 4.
 
 The plume's initial aspect ratio is `scenario.aspect0`, default 0.5. It is
 **calibrated** against the measured cosine angular law rather than derived,
@@ -167,10 +176,11 @@ measurement excludes. See [`docs/PHYSICS_AUDIT.md`](docs/PHYSICS_AUDIT.md).
 | 2 | `expansion.py` | plume state → density/temperature history, freeze-out, collisionless transition |
 | 2′ | `expansion_2t.py` | same, but $T_e \neq T_i$ with non-equilibrium ionisation (`expansion_model="2T"`) |
 | 3 | `emp.py` | transition state → dipole source, spectrum, waveform at a sensor |
-| 4 | `coupling.py` | plume + EMP → surface charging, ESD risk, induced harness voltages |
+| 4 | `coupling.py` | plume + EMP → implicit surface charging, ESD risk, frequency-domain harness voltages |
 
-Supporting: `eos.py` (Hugoniot, Vinet cold curve, release), `ionization.py`
-(multi-stage Saha, continuum lowering, rate coefficients, tabulated solver),
+Supporting: `eos.py` (Hugoniot, Vinet cold curve, Tillotson & tabular EOS, release),
+`ionization.py` (true multi-species Saha, smooth Ebeling–Padé continuum lowering,
+GMS Coulomb log, electron–neutral collisions, tabulated solver),
 `propagation.py` (plasma cutoff, dust scattering), `materials.py`,
 `validation.py`, `pipeline.py`.
 
@@ -204,74 +214,73 @@ scripts/install_solvers.sh --dry-run all    # then drop --dry-run
 ## Tests and validation
 
 ```bash
-python -m pytest tests/ -q          # 280 tests (+1 CUDA test, skipped without a device)
-python scripts/physics_audit.py     # 516 invariant checks across parameter space
+python -m pytest tests/ -q          # full test suite (+1 CUDA test, skipped without a device)
+python scripts/physics_audit.py     # 562 invariant checks across parameter space (0 warnings)
 python scripts/benchmark.py         # where the time goes on this machine
-python -m hvi_emp validate          # 36 comparisons with published data
+python -m hvi_emp validate          # 36 comparisons with published data (34/36 pass, 2 known_open)
 python -m hvi_emp doctor            # what this machine can run + self-test
 python -m hvi_emp.run --print-config  # resolve and validate a config, run nothing
 snakemake -n                        # inspect the workflow DAG
 ```
 
-The test suite checks things that *must* hold — Rankine-Hugoniot identities,
-$P_c = -\mathrm{d}E_c/\mathrm{d}V$, Saha charge conservation, energy
-conservation in the expansion ODE, $B = E/c$, the far-field $1/r$ limit,
-NRL-formulary values for $\omega_{pe}$ and $\lambda_D$ — so a physics
-regression shows up immediately.
+The test suite checks things that *must* hold — Rankine-Hugoniot identities
+(linear, Tillotson, and tabular), $P_c = -\mathrm{d}E_c/\mathrm{d}V$,
+single- and multi-species Saha charge conservation, smooth continuum lowering,
+cross-stage mass/energy conservation, energy conservation in the expansion ODE,
+Parseval-consistent EMP energy, implicit charging equilibrium, $B = E/c$, the
+far-field $1/r$ limit, NRL/GMS formulary cross-checks — so a physics regression
+shows up immediately.
 
 ## What it gets right
 
 | | model | published |
 |---|---|---|
-| Al incipient vaporisation | 374 GPa | 380 GPa (Ahrens & O'Keefe) |
-| Al complete vaporisation | 1504 GPa | 1500 GPa |
+| Al incipient / complete vaporisation (linear EOS) | 374 / 1504 GPa | 380 / 1500 GPa (Ahrens & O'Keefe) |
+| Al melt / incipient / complete vaporisation (Tillotson EOS) | **84 / 161 / 587 GPa** | ~80 / 165 / 500 GPa (SESAME) |
 | W→Al complete-vaporisation threshold | 26 km/s | 10–20 km/s (Fletcher 2021) |
-| charge-yield exponent $\beta$, $Q\sim v^\beta$ above 40 km/s | 6.70 (1T) / **3.65 (2T)** | 3.48 (Close 2013) |
-| plume $T_e$ at 40 km/s | 1.1 eV | 2–2.5 eV (Fletcher & Close 2017) |
-| E at 916 MHz, 0.30 m | 1.3×10⁻⁴ – 2.4×10⁻² V/m (closure bracket)<br>1.93×10⁻³ V/m (`closure="calibrated"`) | 1.9×10⁻³ V/m (Close 2013) |
+| charge-yield exponent $\beta$, $Q\sim v^\beta$ above 40 km/s | 6.74 (linear 1T) / 5.14 (linear 2T)<br>5.00 (Tillotson 1T) / **4.12 (Tillotson 2T)** | 3.48 (Close 2013) |
+| plume $T_e$ at 40–50 km/s | 0.94 eV (W→Al, linear) / **1.71 eV** (Fe→Al, Tillotson) | 2–2.5 eV (Fletcher & Close 2017) |
+| E at 916 MHz, 0.30 m (Fe→Al, 1 pg, 50 km/s) | 6.5×10⁻⁵ – 1.2×10⁻² V/m (closure bracket)<br>1.96×10⁻³ V/m (`closure="calibrated"`) | 1.9×10⁻³ V/m (Close 2013) |
 
 The vaporisation thresholds are a stringent EOS test with **no free
-parameters** — they follow entirely from $\rho_0$, $c_0$, $s$ and $\Gamma_0$.
+parameters** — they follow entirely from $\rho_0$, $c_0$, $s$ and $\Gamma_0$
+(or published Tillotson coefficients).
 
 **The charge-yield exponent was the framework's largest open disagreement with
-experiment**, and closing it is the clearest result the framework has
-produced. The default one-temperature Stage 2 gives β = 6.70 against 3.48
-measured. Two candidate mechanisms were named in
-[`docs/PHYSICS_AUDIT.md`](docs/PHYSICS_AUDIT.md) *before* either was
-implemented; both were then built and measured:
-
-* **radiative cooling** (`radiation.py`) — **ruled out**. The radiative
-  cooling time beats the expansion time by ~54× at formation and by six more
-  orders of magnitude afterwards. Effect on β: −0.26.
-* **a two-temperature plume** (`expansion_2t.py`, $T_e \neq T_i$ with
-  non-equilibrium ionisation per mass shell) — **this is the mechanism**. It
-  gives **β = 3.65 against 3.48 measured**, and it flips the sign of the
-  freeze-out contribution: 1T freeze-out *adds* 2.0 to β, 2T *subtracts* 1.0.
+experiment.** The default linear-EOS 1T chain gives β = 6.74 against 3.48
+measured. Combining the two higher-fidelity closures — non-linear Tillotson EOS
+with exact isentropic release (`eos_model="tillotson"`) and two-temperature
+non-equilibrium expansion (`expansion_model="2T"`, with true Gaussian shells
+and three-body recombination heating) — brings β down to **4.12** (within 19%
+of 3.48, with zero fitted parameters):
 
 ```python
-sc = run_scenario("Fe", "Al", mass=1e-12, velocity=50e3, expansion_model="2T")
+sc = run_scenario("Fe", "Al", mass=1e-12, velocity=50e3,
+                  eos_model="tillotson", expansion_model="2T")
 ```
 
-The 1T path remains the default (it is ~4× faster and is what every other
-number in the table above was measured against) and the validation check stays
-marked `OPEN` — the agreement is good enough to report, not good enough to
-stop looking. Plume temperature still runs ~2× below hydrocode values in both
-models, which the 2T work did not touch.
+*(Note: an earlier version of `expansion_2t.py` reported β = 3.65 under linear
+EOS; the Phase 1 physics audit traced that to swapped `gaussian_shells`
+unpacking combined with `Z_eff = 0.05` in `nu_ei`. See [`docs/PHYSICS_AUDIT.md`](docs/PHYSICS_AUDIT.md).)*
+
+The linear 1T path remains the default for speed and backward compatibility,
+and the validation check stays marked `OPEN` without widening its tolerance.
 
 ## What it does not
 
-**The absolute EMP amplitude is uncertain by a factor of 184, and it is one
+**The absolute EMP amplitude is uncertain by a factor of ~191, and it is one
 number, not many** — the electron–ion charge separation δ. The two
 first-principles closures are the *same* physics with different choices of
 the velocity that sets it, and they coincide exactly if the ion sound speed
 is used. Everything else in the radiated field is derived or cancels.
 
 Because E is exactly linear in δ, one measurement determines it with no
-fitting freedom: **ξ = 15 reproduces Close 2013 to 2%**, available as
-`closure="calibrated"`. That makes absolute amplitudes usable while leaving
-every *scaling* (velocity, mass, material, frequency, distance) predictive,
-since none was used to fit ξ. It is also falsifiable — it claims the
-separation is ~15 Debye lengths, which a PIC run measures directly.
+fitting freedom: **ξ = 30 in free space (or ~15 with `ground_plane=True`)
+reproduces Close 2013 to ~3%**, available as `closure="calibrated"`. That makes
+absolute amplitudes usable while leaving every *scaling* (velocity, mass,
+material, frequency, distance) predictive, since none was used to fit ξ. It is
+also falsifiable — it claims the separation is ~15–30 Debye lengths, which a
+PIC run measures directly.
 
 The default stays `debye`, so nothing changed underneath existing results.
 Full decomposition, including an energy-bound approach that **did not work**,
@@ -282,14 +291,14 @@ which emission is actually detected. **Fletcher & Close report exactly the same
 discrepancy** from their DG-PIC simulations; it is the central open problem in
 the field, and this framework reproduces it rather than hiding it.
 
-Other gaps: **oblique incidence only reduces the normal velocity component** — the plume stays axisymmetric about the surface normal at every angle and never becomes downrange-directed, so any slice perpendicular to the normal is a perfect circle by construction (see `docs/THEORY.md`); no magnetic field (so no diamagnetic-cavity emission), no
-dust–plasma coupling, no target bias, no line radiation (so `radiation.py`
-gives a *lower bound* on radiative losses), ionisation state under-predicted
-relative to LMD-style pressure ionisation, and the linear $U_s$–$u_p$ EOS
-should be replaced with a tabular one above ~30 km/s — Fletcher's 32–62 km/s
-series sits far outside its fitted range. Single-temperature electrons and
-ions is no longer on this list: pass `expansion_model="2T"`. Full discussion
-in [`docs/THEORY.md`](docs/THEORY.md) §7.
+Other gaps: **oblique incidence only reduces the normal velocity component** —
+the plume stays axisymmetric about the surface normal at every angle and never
+becomes downrange-directed, so any slice perpendicular to the normal is a
+perfect circle by construction (see `docs/THEORY.md`); no magnetic field (so no
+diamagnetic-cavity emission), no dust–plasma coupling, no target bias, no line
+radiation (so `radiation.py` gives a *lower bound* on radiative losses), and
+ionisation state still sits below LMD-style pressure ionisation at very high
+density. Full discussion in [`docs/THEORY.md`](docs/THEORY.md) §7.
 
 ## Materials
 

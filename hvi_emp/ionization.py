@@ -53,7 +53,8 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.optimize import brentq
 
-from .constants import (E_CHARGE, EPS_0, EV, K_B, SAHA_PREFACTOR)
+from .constants import (E_CHARGE, EPS_0, EV, HBAR, K_B, M_ELECTRON,
+                        SAHA_PREFACTOR)
 from .materials import Material
 from .parallel import parallel_map
 
@@ -62,18 +63,62 @@ from .parallel import parallel_map
 # Continuum lowering
 # ---------------------------------------------------------------------------
 
-def continuum_lowering(n_e: float, n_h: float, T: float, j: int) -> float:
+def continuum_lowering(n_e: float, n_h: float, T: float, j: int,
+                       model: str = "ebeling_pade") -> float:
     """Depression of the (j -> j+1) ionisation potential [J].
 
-    Debye-Hueckel screening with an ion-sphere floor, so that the correction
-    stays finite (and physical) at solid density where lambda_D << r_ion.
+    Parameters
+    ----------
+    n_e, n_h : float
+        Free-electron and heavy-particle number densities [m^-3].
+    T : float
+        Temperature [K].
+    j : int
+        Lower charge-state index (0 for neutral -> 1+, 1 for 1+ -> 2+, ...).
+    model : {"ebeling_pade", "stewart_pyatt", "debye_floor"}
+        * ``"ebeling_pade"`` (default): thermodynamically stable Pade
+          interpolation between the exact Debye-Hueckel limit (dilute,
+          Gamma << 1), the Ion-Sphere limit (dense warm plasma, R_ws), and
+          a classical Landau-length cutoff ``0.25 * b_cl`` preventing
+          unphysical low-T classical collapse:
+
+              dchi_j = (j+1) e^2 / (4 pi eps0 (lambda_D + R_ws + 0.25 b_cl))
+
+          By AM-GM, ``d(dchi/kT)/d(ln n_e) <= 1/2 < 1`` everywhere in (n, T),
+          which guarantees a unique, C-infinity-smooth Saha root and removes
+          the artificial cold-dense pressure-ionisation jump.
+        * ``"stewart_pyatt"``: Stewart & Pyatt (1966) smooth Debye/ion-sphere
+          interpolation.
+        * ``"debye_floor"``: legacy ``max(lambda_D, R_ws)`` form (retains the
+          cold-dense discontinuity; kept for A/B comparison).
     """
     if n_e <= 0.0 or T <= 0.0:
         return 0.0
-    lam_D = np.sqrt(EPS_0 * K_B * T / (n_e * E_CHARGE**2))
-    R_ion = (3.0 / (4.0 * np.pi * max(n_h, 1.0))) ** (1.0 / 3.0)
-    R = max(lam_D, R_ion)
-    return (j + 1) * E_CHARGE**2 / (4.0 * np.pi * EPS_0 * R)
+    kT = K_B * T
+    Z_c = j + 1.0
+    lam_D = np.sqrt(EPS_0 * kT / (n_e * E_CHARGE**2))
+    R_ws = (3.0 / (4.0 * np.pi * max(n_h, 1.0))) ** (1.0 / 3.0)
+
+    if model == "ebeling_pade":
+        b_cl = Z_c * E_CHARGE**2 / (4.0 * np.pi * EPS_0 * kT)
+        return float(Z_c * E_CHARGE**2
+                     / (4.0 * np.pi * EPS_0 * (lam_D + R_ws + 0.25 * b_cl)))
+    if model == "stewart_pyatt":
+        z_star = max(n_e / max(n_h, 1.0), 1.0)
+        lam_tot = lam_D / np.sqrt(z_star + 1.0)
+        a_j = (3.0 * Z_c / (4.0 * np.pi * n_e)) ** (1.0 / 3.0)
+        x = a_j / lam_tot
+        if x > 1e4:
+            dchi_kT = (x * x) / (2.0 * (z_star + 1.0))
+        else:
+            dchi_kT = ((x**3 + 1.0) ** (2.0 / 3.0) - 1.0) / (2.0 * (z_star + 1.0))
+        return float(dchi_kT * kT)
+    if model == "debye_floor":
+        R = max(lam_D, R_ws)
+        return float(Z_c * E_CHARGE**2 / (4.0 * np.pi * EPS_0 * R))
+    raise ValueError(
+        f"unknown continuum-lowering model {model!r}; expected "
+        "'ebeling_pade', 'stewart_pyatt', or 'debye_floor'")
 
 
 # ---------------------------------------------------------------------------
@@ -82,7 +127,7 @@ def continuum_lowering(n_e: float, n_h: float, T: float, j: int) -> float:
 
 @dataclass
 class IonisationState:
-    """Equilibrium composition of a single-element plasma."""
+    """Equilibrium composition of a single- or multi-species plasma."""
     T: float                 # K
     n_h: float               # m^-3, heavy particles (atoms + ions)
     n_e: float               # m^-3, free electrons
@@ -100,15 +145,108 @@ class IonisationState:
         return float(1.0 - self.fractions[0])
 
 
-def _saha_factors(mat: Material, T: float, n_e: float, n_h: float
-                  ) -> np.ndarray:
+_E2_4PI_EPS0 = E_CHARGE**2 / (4.0 * np.pi * EPS_0)
+
+
+def _dchi_vec(n_e: float, n_h: float, T: float, n_stage: int,
+              cl_model: str, R_ws: float, kT: float) -> list[float]:
+    """Continuum lowering [J] for j = 0 .. n_stage-1 at given n_e."""
+    if n_e <= 0.0 or T <= 0.0:
+        return [0.0] * n_stage
+    lam_D = (EPS_0 * kT / (n_e * E_CHARGE**2)) ** 0.5
+    if cl_model == "ebeling_pade":
+        b_cl1 = _E2_4PI_EPS0 / kT
+        base = lam_D + R_ws
+        return [((j + 1.0) * _E2_4PI_EPS0) / (base + 0.25 * (j + 1.0) * b_cl1)
+                for j in range(n_stage)]
+    if cl_model == "stewart_pyatt":
+        z_star = max(n_e / max(n_h, 1.0), 1.0)
+        lam_tot = lam_D / (z_star + 1.0) ** 0.5
+        a0 = (3.0 / (4.0 * np.pi * n_e)) ** (1.0 / 3.0)
+        denom = 2.0 * (z_star + 1.0)
+        out = []
+        for j in range(n_stage):
+            x = a0 * ((j + 1.0) ** (1.0 / 3.0)) / lam_tot
+            if x > 1e4:
+                dchi_kT = (x * x) / denom
+            else:
+                dchi_kT = ((x**3 + 1.0) ** (2.0 / 3.0) - 1.0) / denom
+            out.append(dchi_kT * kT)
+        return out
+    if cl_model == "debye_floor":
+        R = lam_D if lam_D > R_ws else R_ws
+        c = _E2_4PI_EPS0 / R
+        return [(j + 1.0) * c for j in range(n_stage)]
+    raise ValueError(
+        f"unknown continuum-lowering model {cl_model!r}; expected "
+        "'ebeling_pade', 'stewart_pyatt', or 'debye_floor'")
+
+
+def _prep_species(mat: Material, T: float):
+    """Precompute T-only constants for one species' Saha ladder."""
+    import math
+    n_stage = len(mat.E_ion)
+    E_ion = tuple(float(x) for x in mat.E_ion)
+    log_lam3 = math.log(2.0 * SAHA_PREFACTOR * (T ** 1.5))
+    log_pref = tuple(log_lam3 + math.log(float(mat.g_ion[j + 1]) / float(mat.g_ion[j]))
+                     for j in range(n_stage))
+    return n_stage, E_ion, log_pref
+
+
+def _species_comp_fast(n_stage: int, E_ion: tuple[float, ...],
+                       log_pref: tuple[float, ...],
+                       inv_kT: float, log_ne: float,
+                       dchi: list[float]) -> tuple[list[float], float]:
+    """Fast scalar Saha ladder evaluation matching `_composition` to ~1e-15."""
+    import math
+    # Build log_f[0..n_stage] relative to log_f[0] = 0
+    log_f = [0.0] * (n_stage + 1)
+    acc = 0.0
+    max_lf = 0.0
+    for j in range(n_stage):
+        chi = E_ion[j] - dchi[j]
+        if chi < 0.0:
+            chi = 0.0
+        expo = -chi * inv_kT
+        if expo < -700.0:
+            expo = -700.0
+        elif expo > 700.0:
+            expo = 700.0
+        # match np.log(np.maximum(S, 1e-300)) - np.log(ne_safe)
+        log_S = log_pref[j] + expo
+        if log_S < -690.7755278982137:      # ln(1e-300)
+            log_S = -690.7755278982137
+        acc += log_S - log_ne
+        log_f[j + 1] = acc
+        if acc > max_lf:
+            max_lf = acc
+    f = [0.0] * (n_stage + 1)
+    s = 0.0
+    for j in range(n_stage + 1):
+        v = log_f[j] - max_lf
+        fv = 0.0 if v < -700.0 else math.exp(v)
+        f[j] = fv
+        s += fv
+    inv_s = 1.0 / s
+    zb = 0.0
+    for j in range(n_stage + 1):
+        fj = f[j] * inv_s
+        f[j] = fj
+        zb += j * fj
+    return f, zb
+
+
+def _saha_factors(mat: Material, T: float, n_e: float, n_h: float,
+                  cl_model: str = "ebeling_pade") -> np.ndarray:
     """S_j(T) = 2 (g_{j+1}/g_j) (2 pi m_e k T/h^2)^{3/2} exp(-chi_eff/kT)."""
     kT = K_B * T
     lam3 = SAHA_PREFACTOR * T**1.5          # (2 pi m_e k T / h^2)^{3/2}
     n_stage = len(mat.E_ion)
+    R_ws = (3.0 / (4.0 * np.pi * max(n_h, 1.0))) ** (1.0 / 3.0)
+    dchi = _dchi_vec(n_e, n_h, T, n_stage, cl_model, R_ws, kT)
     S = np.zeros(n_stage)
     for j in range(n_stage):
-        chi = mat.E_ion[j] - continuum_lowering(n_e, n_h, T, j)
+        chi = mat.E_ion[j] - dchi[j]
         chi = max(chi, 0.0)                  # fully pressure-ionised
         g_ratio = mat.g_ion[j + 1] / mat.g_ion[j]
         expo = -chi / kT
@@ -117,46 +255,72 @@ def _saha_factors(mat: Material, T: float, n_e: float, n_h: float
     return S
 
 
-def _composition(mat: Material, T: float, n_e: float, n_h: float
-                 ) -> tuple[np.ndarray, float]:
+def _composition(mat: Material, T: float, n_e: float, n_h: float,
+                 cl_model: str = "ebeling_pade") -> tuple[np.ndarray, float]:
     """Charge-state fractions and Zbar for a *trial* n_e."""
-    S = _saha_factors(mat, T, n_e, n_h)
-    n_stage = len(S)
+    import math
+    kT = K_B * T
+    R_ws = (3.0 / (4.0 * np.pi * max(n_h, 1.0))) ** (1.0 / 3.0)
+    n_stage, E_ion, log_pref = _prep_species(mat, T)
     ne_safe = max(n_e, 1e-30)
-    # log-space ladder for numerical range
-    log_r = np.log(np.maximum(S, 1e-300)) - np.log(ne_safe)
-    log_f = np.concatenate(([0.0], np.cumsum(log_r)))
-    log_f -= log_f.max()
-    f = np.exp(np.clip(log_f, -700.0, 0.0))
-    f /= f.sum()
-    Zbar = float(np.dot(np.arange(n_stage + 1), f))
-    return f, Zbar
+    dchi = _dchi_vec(n_e, n_h, T, n_stage, cl_model, R_ws, kT)
+    f_list, Zbar = _species_comp_fast(
+        n_stage, E_ion, log_pref, 1.0 / kT, math.log(ne_safe), dchi)
+    return np.asarray(f_list, dtype=float), Zbar
 
 
-def saha_solve(mat: Material, T: float, n_h: float) -> IonisationState:
-    """Solve the coupled Saha + charge-neutrality system.
+def saha_solve_mixture(species: list[tuple[Material, float]],
+                       T: float, n_h: float,
+                       cl_model: str = "ebeling_pade") -> IonisationState:
+    """True multi-species Saha equilibrium sharing one electron reservoir.
 
-    Parameters
-    ----------
-    mat : Material
-    T : float
-        Temperature [K].
-    n_h : float
-        Heavy-particle number density [m^-3].
+    Each species ``(mat_s, x_s)`` (number fraction ``x_s``, normalised to sum
+    to 1) evaluates its own ionisation ladder ``E_ion, g_ion`` against the
+    common free-electron density ``n_e``, closing charge neutrality via
+
+        n_e = n_h * sum_s x_s * Zbar_s(n_e, T).
+
+    Unlike averaging ionisation potentials into a single synthetic ladder,
+    this preserves low-IP species (e.g. Al at 5.99 eV in a W+Al plume)
+    ionising preferentially before high-IP species (W at 7.86 eV).
     """
+    import math
+    if not species:
+        raise ValueError("species must be non-empty")
+    xs = [max(float(x), 0.0) for _, x in species]
+    tot_x = sum(xs)
+    if tot_x <= 0.0:
+        raise ValueError("species number fractions must sum to a positive value")
+    active = [(m, x / tot_x) for (m, _), x in zip(species, xs) if x > 0.0]
+    max_stage = max(len(m.E_ion) for m, _ in active)
+
     if T <= 0 or n_h <= 0:
-        z = np.zeros(len(mat.E_ion) + 1)
+        z = np.zeros(max_stage + 1)
         z[0] = 1.0
         return IonisationState(T, n_h, 0.0, 0.0, z, 0.0)
 
-    Zmax = len(mat.E_ion)
+    kT = K_B * T
+    inv_kT = 1.0 / kT
+    R_ws = (3.0 / (4.0 * math.pi * max(n_h, 1.0))) ** (1.0 / 3.0)
+    prepped = [(_prep_species(m, T), x, m) for m, x in active]
+    Zmax = sum(x * p[0] for p, x, _ in prepped)
+    log_ne_min = math.log(1e-30)
+
+    def mix_zbar(log_ne):
+        ne = math.exp(log_ne)
+        dchi = _dchi_vec(ne, n_h, T, max_stage, cl_model, R_ws, kT)
+        lne = log_ne if log_ne > log_ne_min else log_ne_min
+        zb_tot = 0.0
+        for (ns, eion, lpref), x, _ in prepped:
+            _, zb = _species_comp_fast(ns, eion, lpref, inv_kT, lne, dchi)
+            zb_tot += x * zb
+        return zb_tot
 
     def residual(log_ne):
-        ne = np.exp(log_ne)
-        _, Zbar = _composition(mat, T, ne, n_h)
-        return log_ne - np.log(max(Zbar * n_h, 1e-30))
+        zb = mix_zbar(log_ne)
+        return log_ne - math.log(max(zb * n_h, 1e-30))
 
-    lo, hi = np.log(1e-12 * n_h), np.log(Zmax * n_h)
+    lo, hi = math.log(1e-12 * n_h), math.log(max(Zmax, 1.0) * n_h)
     try:
         f_lo, f_hi = residual(lo), residual(hi)
         if f_lo * f_hi > 0:
@@ -167,13 +331,106 @@ def saha_solve(mat: Material, T: float, n_h: float) -> IonisationState:
     except (ValueError, FloatingPointError):
         log_ne = lo
 
-    n_e = float(np.exp(log_ne))
-    f, Zbar = _composition(mat, T, n_e, n_h)
+    n_e = math.exp(log_ne)
+    dchi = _dchi_vec(n_e, n_h, T, max_stage, cl_model, R_ws, kT)
+    lne = log_ne if log_ne > log_ne_min else log_ne_min
+    f_tot = np.zeros(max_stage + 1)
+    Zbar_tot = 0.0
+    E_ion_tot = 0.0
+    for (ns, eion, lpref), x, m in prepped:
+        fs, zs = _species_comp_fast(ns, eion, lpref, inv_kT, lne, dchi)
+        for j in range(ns + 1):
+            f_tot[j] += x * fs[j]
+        Zbar_tot += x * zs
+        cum = 0.0
+        e_s = 0.0
+        for j in range(ns):
+            cum += eion[j]
+            e_s += fs[j + 1] * cum
+        E_ion_tot += x * e_s
+
+    n_e = Zbar_tot * n_h
+    return IonisationState(T, n_h, n_e, Zbar_tot, f_tot, E_ion_tot)
+
+
+def saha_solve(mat: Material, T: float, n_h: float,
+               cl_model: str = "ebeling_pade") -> IonisationState:
+    """Solve the coupled Saha + charge-neutrality system.
+
+    When ``mat`` was constructed by ``materials.mix_materials`` (i.e.
+    ``mat.mix_of`` is set), automatically dispatches to true two-species
+    Saha equilibrium (``saha_solve_mixture``) so each element uses its own
+    ionisation ladder sharing one electron reservoir.
+
+    Parameters
+    ----------
+    mat : Material
+    T : float
+        Temperature [K].
+    n_h : float
+        Heavy-particle number density [m^-3].
+    cl_model : str
+        Continuum-lowering model passed to `continuum_lowering`.
+    """
+    import math
+    if getattr(mat, "mix_of", None) is not None:
+        from .materials import get_material
+        name_a, name_b, w_a = mat.mix_of
+        w_a = float(np.clip(w_a, 0.0, 1.0))
+        w_b = 1.0 - w_a
+        try:
+            mat_a, mat_b = get_material(name_a), get_material(name_b)
+            na = w_a / mat_a.m_atom
+            nb = w_b / mat_b.m_atom
+            if na + nb > 0.0:
+                return saha_solve_mixture(
+                    [(mat_a, na / (na + nb)), (mat_b, nb / (na + nb))],
+                    T, n_h, cl_model=cl_model)
+        except KeyError:
+            pass
+
+    if T <= 0 or n_h <= 0:
+        z = np.zeros(len(mat.E_ion) + 1)
+        z[0] = 1.0
+        return IonisationState(T, n_h, 0.0, 0.0, z, 0.0)
+
+    kT = K_B * T
+    inv_kT = 1.0 / kT
+    R_ws = (3.0 / (4.0 * math.pi * max(n_h, 1.0))) ** (1.0 / 3.0)
+    n_stage, E_ion, log_pref = _prep_species(mat, T)
+    log_ne_min = math.log(1e-30)
+
+    def residual(log_ne):
+        ne = math.exp(log_ne)
+        dchi = _dchi_vec(ne, n_h, T, n_stage, cl_model, R_ws, kT)
+        lne = log_ne if log_ne > log_ne_min else log_ne_min
+        _, Zbar = _species_comp_fast(n_stage, E_ion, log_pref, inv_kT, lne, dchi)
+        return log_ne - math.log(max(Zbar * n_h, 1e-30))
+
+    lo, hi = math.log(1e-12 * n_h), math.log(n_stage * n_h)
+    try:
+        f_lo, f_hi = residual(lo), residual(hi)
+        if f_lo * f_hi > 0:
+            log_ne = lo if abs(f_lo) < abs(f_hi) else hi
+        else:
+            log_ne = brentq(residual, lo, hi, xtol=1e-10, rtol=1e-12,
+                            maxiter=300)
+    except (ValueError, FloatingPointError):
+        log_ne = lo
+
+    n_e = math.exp(log_ne)
+    dchi = _dchi_vec(n_e, n_h, T, n_stage, cl_model, R_ws, kT)
+    lne = log_ne if log_ne > log_ne_min else log_ne_min
+    f_list, Zbar = _species_comp_fast(n_stage, E_ion, log_pref, inv_kT, lne, dchi)
     n_e = Zbar * n_h
 
-    cum_chi = np.concatenate(([0.0], np.cumsum(mat.E_ion)))
-    E_ion_stored = float(np.dot(f, cum_chi))
-    return IonisationState(T, n_h, n_e, Zbar, f, E_ion_stored)
+    cum = 0.0
+    E_ion_stored = 0.0
+    for j in range(n_stage):
+        cum += E_ion[j]
+        E_ion_stored += f_list[j + 1] * cum
+    return IonisationState(T, n_h, n_e, Zbar, np.asarray(f_list, dtype=float),
+                           E_ion_stored)
 
 
 # ---------------------------------------------------------------------------
@@ -254,36 +511,84 @@ def recombination_time(n_e: float, T_eV: float, Z: float = 1.0) -> float:
     return 1.0 / rate if rate > 0 else np.inf
 
 
-def coulomb_log(n_e: float, T_eV: float, Z: float = 1.0) -> float:
-    """Coulomb logarithm for electron-ion collisions (NRL, e-i, T_e > 10 Z^2 eV
-    and T_e < 10 Z^2 eV branches), floored at 2 for strongly coupled plasma."""
+def coulomb_log(n_e: float, T_eV: float, Z: float = 1.0,
+                model: str = "gms") -> float:
+    """Electron-ion Coulomb logarithm.
+
+    Parameters
+    ----------
+    model : {"gms", "nrl"}
+        * ``"gms"`` (default): Gericke-Murillo-Schlanges (Phys. Rev. E 65,
+          036418, 2002) smooth effective Coulomb logarithm
+
+              ln Lambda = 0.5 * ln(1 + b_max^2 / b_min^2),
+              b_max = sqrt(lambda_D^2 + a_i^2),
+              b_min = sqrt(b_cl^2 + lambda_dB^2),
+
+          which agrees with the NRL formulary in the weakly-coupled limit
+          (Gamma << 1) and stays smooth and strictly positive in the
+          strongly-coupled early plume (Gamma >= 1) without an ad-hoc floor.
+        * ``"nrl"``: NRL Plasma Formulary (2019) branches floored at 2.0.
+    """
     if n_e <= 0 or T_eV <= 0:
         return 2.0
-    ne_cgs = n_e * 1e-6
-    if T_eV < 10.0 * Z**2:
-        ll = 23.0 - np.log(np.sqrt(ne_cgs) * Z * T_eV**-1.5)
-    else:
-        ll = 24.0 - np.log(np.sqrt(ne_cgs) / T_eV)
-    return float(max(ll, 2.0))
+    Z_eff = max(float(Z), 1.0)
+    if model == "gms":
+        kT = T_eV * EV
+        n_i = n_e / Z_eff
+        lam_D = np.sqrt(EPS_0 * kT / (n_e * E_CHARGE**2))
+        a_i = (3.0 / (4.0 * np.pi * n_i)) ** (1.0 / 3.0)
+        b_max2 = lam_D**2 + a_i**2
+        b_cl = Z_eff * E_CHARGE**2 / (4.0 * np.pi * EPS_0 * 3.0 * kT)
+        lam_db = HBAR / np.sqrt(2.0 * M_ELECTRON * kT)
+        b_min2 = b_cl**2 + lam_db**2
+        return float(0.5 * np.log(1.0 + b_max2 / max(b_min2, 1e-60)))
+    if model == "nrl":
+        ne_cgs = n_e * 1e-6
+        if T_eV < 10.0 * Z_eff**2:
+            ll = 23.0 - np.log(np.sqrt(ne_cgs) * Z_eff * T_eV**-1.5)
+        else:
+            ll = 24.0 - np.log(np.sqrt(ne_cgs) / T_eV)
+        return float(max(ll, 2.0))
+    raise ValueError(f"unknown coulomb_log model {model!r}; expected 'gms' or 'nrl'")
 
 
-def collision_frequency_ei(n_e: float, T_eV: float, Z: float = 1.0) -> float:
+def collision_frequency_ei(n_e: float, T_eV: float, Z: float = 1.0,
+                           cl_model: str = "gms") -> float:
     """Electron-ion Coulomb collision frequency [1/s].
 
-    NRL: nu_ei = 2.91e-6 n_e[cm^-3] lnLambda Te[eV]^-3/2  s^-1.
+    NRL: nu_ei = 2.91e-6 n_e[cm^-3] Z_eff lnLambda Te[eV]^-3/2  s^-1.
     Scales as n_e, i.e. *faster* than the plasma frequency (~ n_e^1/2), which
     is why an expanding impact plasma inevitably crosses from collisional to
     collisionless -- the trigger for the Close et al. EMP mechanism.
     """
     if n_e <= 0 or T_eV <= 0:
         return 0.0
-    return (2.91e-12 * n_e * Z * coulomb_log(n_e, T_eV, Z)
+    Z_eff = max(float(Z), 1.0)
+    return (2.91e-12 * n_e * Z_eff * coulomb_log(n_e, T_eV, Z_eff, model=cl_model)
             * max(T_eV, 1e-3) ** -1.5)
+
+
+def collision_frequency_en(n_h: float, Zbar: float, T_eV: float,
+                           sigma_en: float = 1.0e-19) -> float:
+    """Electron-neutral momentum-transfer collision frequency [1/s].
+
+    ``nu_en = n_n * sigma_en * v_th,e`` with neutral density
+    ``n_n = n_h * clip(1 - Zbar, 0, 1)`` and thermal electron speed
+    ``v_th,e = sqrt(8 k T_e / (pi m_e))``. In weakly ionised plumes
+    (Zbar << 1) neutrals outnumber ions and ``nu_en`` can exceed ``nu_ei``.
+    """
+    if n_h <= 0.0 or T_eV <= 0.0 or sigma_en <= 0.0:
+        return 0.0
+    n_n = n_h * float(np.clip(1.0 - Zbar, 0.0, 1.0))
+    if n_n <= 0.0:
+        return 0.0
+    v_th = np.sqrt(8.0 * T_eV * EV / (np.pi * M_ELECTRON))
+    return float(n_n * sigma_en * v_th)
 
 
 def plasma_frequency(n_e: float) -> float:
     """Electron plasma (angular) frequency [rad/s]."""
-    from .constants import M_ELECTRON
     return np.sqrt(max(n_e, 0.0) * E_CHARGE**2 / (EPS_0 * M_ELECTRON))
 
 
@@ -307,10 +612,11 @@ def coupling_parameter(n_e: float, T_eV: float) -> float:
 
 
 __all__ = [
-    "IonisationState", "continuum_lowering", "saha_solve", "partition_energy",
+    "IonisationState", "continuum_lowering", "saha_solve",
+    "saha_solve_mixture", "partition_energy",
     "alpha_three_body", "alpha_radiative", "recombination_time",
-    "coulomb_log", "collision_frequency_ei", "plasma_frequency",
-    "debye_length", "coupling_parameter",
+    "coulomb_log", "collision_frequency_ei", "collision_frequency_en",
+    "plasma_frequency", "debye_length", "coupling_parameter",
 ]
 
 

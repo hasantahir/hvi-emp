@@ -72,10 +72,10 @@ from .expansion import (HEMISPHERE_FACTOR, ExpansionResult,
                         _find_transition, gaussian_shells)
 from .impact import ImpactResult
 from .ionization import (alpha_radiative, alpha_three_body,
-                         collision_frequency_ei, coupling_parameter,
-                         debye_length, get_table, plasma_frequency,
-                         recombination_time)
-from .radiation import cooling_rate
+                         collision_frequency_ei, collision_frequency_en,
+                         coupling_parameter, debye_length, get_table,
+                         plasma_frequency, recombination_time)
+from .radiation import bremsstrahlung, escape_factor, optical_depth
 
 #: Mean charge below which the electron energy equation is no longer
 #: invertible for dT_e (the inversion divides by Zbar). See `rhs`.
@@ -124,6 +124,8 @@ def simulate_expansion_2t(impact: ImpactResult,
                           radiative_cooling: bool = True,
                           recombination_heating: bool = True,
                           equilibration: bool = True,
+                          include_neutral_collisions: bool = False,
+                          sigma_en: float = 1.0e-19,
                           rtol: float = 1e-8,
                           atol: float = 1e-12) -> ExpansionResult:
     """Two-temperature expansion with non-equilibrium ionisation.
@@ -131,12 +133,18 @@ def simulate_expansion_2t(impact: ImpactResult,
     Parameters
     ----------
     recombination_heating : bool
-        Return the binding energy to the electron gas when a recombination
-        occurs. This is the feedback the model exists to capture; setting it
-        False isolates its effect.
+        Return the binding energy to the electron gas when a three-body
+        recombination occurs. This is the feedback the model exists to
+        capture; setting it False isolates its effect.
     equilibration : bool
         Include electron-ion energy transfer. False forces full decoupling,
         which is useful as a limiting case.
+    include_neutral_collisions : bool
+        Include electron-neutral collisions ``nu_en`` in the transition
+        criterion ``(nu_ei + nu_en) = omega_pe``. Default False; ``nu_en`` is
+        always recorded in ``diagnostics["nu_en"]``.
+    sigma_en : float
+        Electron-neutral momentum-transfer cross-section [m^2].
 
     Returns
     -------
@@ -145,11 +153,14 @@ def simulate_expansion_2t(impact: ImpactResult,
     ``diagnostics["T_i_eV"]``.
     """
     mat = impact.material_mix
-    if impact.m_vapour <= 0:
+    m_plume = impact.m_plasma if impact.m_plasma > 0 else impact.m_vapour
+    if m_plume <= 0:
         raise ValueError("No vapour produced by this impact.")
 
     table = get_table(mat)
-    N_heavy = impact.m_vapour / mat.m_atom
+    # Match Stage 1's superheated plasma inventory (m_plasma), not total
+    # m_vapour which includes cold two-phase condensate.
+    N_heavy = m_plume / mat.m_atom
     m_i = mat.m_atom
     chi = mat.E_ion[0] if len(mat.E_ion) else 6.0 * EV
 
@@ -160,10 +171,11 @@ def simulate_expansion_2t(impact: ImpactResult,
     if t_end is None:
         t_end = 2000.0 * R0 / max(impact.v_expansion, 1.0)
 
-    x_shell, w_shell = gaussian_shells(n_shell)
-    # density weight and mass fraction of each Gaussian shell
-    dens_w = np.exp(-0.5 * x_shell ** 2)
-    mass_f = w_shell / max(w_shell.sum(), 1e-300)
+    # gaussian_shells returns (mass_fraction, density_weight = exp(-xi^2/2)).
+    # Earlier code unpacked them as (x_shell, w_shell) and applied
+    # exp(-0.5 * x_shell^2), collapsing every shell to core density (~0.998)
+    # and dropping the xi^2 spherical Jacobian from the mass weights.
+    mass_f, dens_w = gaussian_shells(n_shell)
     # See expansion.HEMISPHERE_FACTOR: the plume is a hemisphere on a
     # plane, so the real mass M occupies a half-Gaussian and the peak
     # density is that of a full Gaussian carrying 2M.
@@ -173,8 +185,23 @@ def simulate_expansion_2t(impact: ImpactResult,
         return N_heavy * peak_norm / (Rr * Rr * Rz)
 
     T0 = max(st0.T, 300.0)
-    Z0 = max(st0.Zbar, 1e-12)
-    nsh = len(x_shell)
+    n_j0 = np.maximum(dens_w * n_peak(R0, Rz0), 1e-30)
+    u_target = (impact.u_atom if impact.u_atom > 0.0
+                else 1.5 * K_B * T0 * (1.0 + st0.Zbar) + st0.Zbar * chi)
+    if u_target > 0.0:
+        from scipy.optimize import brentq
+
+        def _u2t(T_try):
+            z_sh = np.asarray(table.Zbar(n_j0, T_try), dtype=float)
+            zb = float(np.sum(mass_f * z_sh))
+            return 1.5 * K_B * T_try * (1.0 + zb) + zb * chi
+
+        T_lo, T_hi = 100.0, max(T0 * 4.0, 5.0e6)
+        if _u2t(T_lo) < u_target < _u2t(T_hi):
+            T0 = float(brentq(lambda T_try: _u2t(T_try) - u_target,
+                              T_lo, T_hi, rtol=1e-9, maxiter=200))
+    Z0_sh = np.maximum(np.asarray(table.Zbar(n_j0, T0), dtype=float), 1e-12)
+    nsh = len(mass_f)
 
     def unpack(y):
         Rr = max(y[0], 1e-12)
@@ -204,26 +231,49 @@ def simulate_expansion_2t(impact: ImpactResult,
         Z_eq = np.asarray(table.Zbar(n_j, Te), dtype=float)
         n_e_j = np.maximum(Z * n_j, 1e-30)
         Tc = max(Te_eV, 1e-4)
-        Zc = np.maximum(Z, 0.05)
-        rate = (alpha_three_body(Tc) * n_e_j ** 2
-                + alpha_radiative(Tc, 1.0) * Zc ** 2 * n_e_j)
-        dZ = (Z_eq - Z) * np.maximum(rate, 1e-18)
-        dZbar = float(np.sum(mass_f * dZ))
+        # Every actual ion in a partially-ionised plasma has charge >= 1;
+        # neutrals do not undergo Coulomb collisions or radiative capture.
+        Zc = np.maximum(Z, 1.0)
+        rate_3b = alpha_three_body(Tc) * n_e_j ** 2
+        dZ_3b = (Z_eq - Z) * np.maximum(rate_3b, 1e-18)
+        dZbar_3b = float(np.sum(mass_f * dZ_3b))
+
+        if radiative_cooling:
+            rate_rr = alpha_radiative(Tc, 1.0) * Zc ** 2 * n_e_j
+            dZ_rr = -Z * rate_rr
+            dZbar_rr = float(np.sum(mass_f * dZ_rr))
+            dZ = dZ_3b + dZ_rr
+        else:
+            dZbar_rr = 0.0
+            dZ = dZ_3b
+        dZbar = dZbar_3b + dZbar_rr
 
         # --- electron energy --------------------------------------------
         # U_e = 3/2 Zbar k Te  =>  3/2 k (Zbar dTe + Te dZbar) = sources
         src_e = -(P_e / nh) * dlnV
         if recombination_heating:
-            # recombining (dZbar < 0) releases chi per event into electrons
-            src_e -= chi * dZbar
+            # Three-body capture (dZbar_3b < 0) returns binding energy chi to
+            # the electron gas.
+            src_e -= chi * dZbar_3b
         if radiative_cooling:
-            src_e -= cooling_rate(nh, max(Te_eV, 1e-6), max(Zbar, 1e-9),
-                                  length=min(Rr, Rz), A=mat.A)["total"] / nh
+            tau = optical_depth(nh, max(Te_eV, 1e-6), max(Zbar, 1e-9),
+                                length=min(Rr, Rz), A=mat.A)
+            f_esc = escape_factor(tau)
+            # Free-free (bremsstrahlung) loss
+            src_e -= bremsstrahlung(nh, max(Te_eV, 1e-6),
+                                    max(Zbar, 1e-9)) * f_esc / nh
+            # Free-bound radiative capture: escaping fraction f_esc removes
+            # chi + 3/2 k Te as a photon (leaving remaining electrons at Te,
+            # so U_e drops by 3/2 k Te |dZbar_rr|); trapped fraction (1-f_esc)
+            # returns chi to the electron gas.
+            if recombination_heating:
+                src_e -= (1.0 - f_esc) * chi * dZbar_rr
+            src_e += f_esc * 1.5 * K_B * Te * dZbar_rr
         Q_ei = 0.0
         if equilibration and Zbar > 0:
             n_e = Zbar * nh
             nu = collision_frequency_ei(max(n_e, 1e-30), max(Te_eV, 1e-4),
-                                        max(Zbar, 0.05))
+                                        max(Zbar, 1.0))
             Q_ei = 3.0 * (M_ELECTRON / m_i) * nu * Zbar * K_B * (Te - Ti)
         src_e -= Q_ei
 
@@ -250,7 +300,7 @@ def simulate_expansion_2t(impact: ImpactResult,
         return out
 
     y0 = np.concatenate([[R0, Rz0, 0.0, 0.0, 0.0, np.log(T0), np.log(T0)],
-                         np.full(nsh, Z0)])
+                         Z0_sh])
     t_eval = np.geomspace(t_end * 1e-7, t_end, n_out)
     sol = solve_ivp(rhs, (0.0, t_end), y0, t_eval=t_eval, method="LSODA",
                     rtol=rtol, atol=atol, max_step=t_end / 100)
@@ -267,7 +317,9 @@ def simulate_expansion_2t(impact: ImpactResult,
 
     nh_pk = n_peak(Rr, Rz)
     Zbar = np.einsum("j,jt->t", mass_f, Zsh)
-    n_e = Zbar * nh_pk
+    # Peak electron density uses the innermost shell's charge state, matching
+    # expansion.py's contract (Z_sh[:, 0] * nh_pk).
+    n_e = Zsh[0] * nh_pk
     Te_eV = Te * K_B / EV
     Ti_eV = Ti * K_B / EV
 
@@ -276,8 +328,11 @@ def simulate_expansion_2t(impact: ImpactResult,
 
     omega = np.array([plasma_frequency(max(n, 1e-30)) for n in n_e])
     nu = np.array([collision_frequency_ei(max(n, 1e-30), max(T, 1e-4),
-                                          max(z, 0.05))
+                                          max(z, 1.0))
                    for n, T, z in zip(n_e, Te_eV, Zbar)])
+    nu_en = np.array([collision_frequency_en(nh, z0, max(T, 1e-4), sigma_en)
+                      for nh, z0, T in zip(nh_pk, Zsh[0], Te_eV)])
+    nu_eff = nu + nu_en if include_neutral_collisions else nu
     lam = np.array([debye_length(max(n, 1e-30), max(T, 1e-4))
                     for n, T in zip(n_e, Te_eV)])
     gam = np.array([coupling_parameter(max(n, 1e-30), max(T, 1e-4))
@@ -288,7 +343,7 @@ def simulate_expansion_2t(impact: ImpactResult,
     # dict by name, and a private near-duplicate here silently omitted
     # "f_pe", which crashed `simulate_emp` the first time a 2T scenario was
     # run end to end. One definition, one contract.
-    transition = _find_transition(t, nu, omega, Rr, Rz, n_e, nh_pk, Te_eV,
+    transition = _find_transition(t, nu_eff, omega, Rr, Rz, n_e, nh_pk, Te_eV,
                                   Zbar, lam, vr, vz, v_cm)
 
     # where the ionisation stops changing: the freeze
@@ -301,7 +356,8 @@ def simulate_expansion_2t(impact: ImpactResult,
         freeze = {"t": float(t[i]), "n_e": float(n_e[i]),
                   "T_eV": float(Te_eV[i]), "Zbar": float(Zbar[i]),
                   "shell_Z": Zsh[:, -1].tolist(),
-                  "shell_mass_fraction": mass_f.tolist()}
+                  "shell_mass_fraction": mass_f.tolist(),
+                  "shell_density_weight": dens_w.tolist()}
 
     return ExpansionResult(
         # v_z carries the bulk drift, matching the one-temperature model's
@@ -313,7 +369,9 @@ def simulate_expansion_2t(impact: ImpactResult,
         n_h=nh_pk, n_e=n_e, omega_pe=omega, nu_ei=nu,
         lambda_De=lam, Gamma_coupling=gam, Q_free=Q_free,
         material=mat, N_heavy=N_heavy,
-        shells={"x": x_shell.tolist(), "mass_fraction": mass_f.tolist(),
+        shells={"mass_fraction": mass_f.tolist(),
+                "density_weight": dens_w.tolist(),
+                "Z": Zsh.T,
                 "Z_final": Zsh[:, -1].tolist()},
         freeze=freeze, transition=transition,
         diagnostics={
@@ -323,6 +381,8 @@ def simulate_expansion_2t(impact: ImpactResult,
             "recombination_heating": recombination_heating,
             "equilibration": equilibration,
             "radiative_cooling": radiative_cooling,
+            "nu_en": nu_en,
+            "include_neutral_collisions": include_neutral_collisions,
             "chi_eV": chi / EV,
         })
 
