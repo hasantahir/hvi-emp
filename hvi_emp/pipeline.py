@@ -16,6 +16,7 @@ from .coupling import (ChargingResult, CouplingResult, anomaly_assessment,
 from .emp import EMPResult, emission_at_frequency, simulate_emp
 from .expansion import ExpansionResult, simulate_expansion
 from .impact import ImpactResult, Projectile, empirical_charge_yield, simulate_impact
+from .magnetic import DiamagneticCavityResult, simulate_diamagnetic_cavity
 from .materials import Material, get_material
 from .parallel import parallel_map
 
@@ -31,6 +32,7 @@ class Scenario:
     impact: ImpactResult
     expansion: ExpansionResult | None = None
     emp: EMPResult | None = None
+    cavity: DiamagneticCavityResult | None = None
     charging: ChargingResult | None = None
     coupling: CouplingResult | None = None
     anomaly: dict = field(default_factory=dict)
@@ -43,6 +45,8 @@ class Scenario:
             parts += ["", self.expansion.summary()]
         if self.emp is not None:
             parts += ["", self.emp.summary()]
+        if self.cavity is not None:
+            parts += ["", self.cavity.summary()]
         if self.bands:
             parts += ["", "Narrowband response (resonant-shell model):"]
             for f, d in sorted(self.bands.items()):
@@ -89,6 +93,7 @@ def run_scenario(projectile_material: str | Material,
                  closure: str = "debye",
                  ground_plane: bool = False,
                  apply_plasma_cutoff: bool = False,
+                 B0: float = 0.0,
                  bands: tuple = (315e6, 916e6),
                  standoff: float = 0.10,
                  initial_potential: float = 0.0,
@@ -109,10 +114,10 @@ def run_scenario(projectile_material: str | Material,
         Impact speed [m/s].
     angle_deg : float
         Incidence angle from the surface normal [deg].
-    eos_model : {"linear", "tillotson", "auto"}
+    eos_model : {"linear", "tillotson", "tabular", "auto"}
         Stage-1 equation of state. Default ``"linear"`` (linear Us-Up + Vinet);
-        pass ``"tillotson"`` or ``"auto"`` for the curved high-velocity
-        Tillotson EOS where verified constants exist.
+        pass ``"tillotson"``, ``"tabular"``, or ``"auto"`` for nonlinear/table
+        EOS where verified constants or tables are registered.
     expansion_model : {"1T", "2T"}
         Stage-2 closure. ``"1T"`` forces T_e = T_i and applies freeze-out as a
         post-process; ``"2T"`` evolves T_e and T_i separately with
@@ -126,10 +131,14 @@ def run_scenario(projectile_material: str | Material,
         collisions (nu_ei) when locating the collisionless transition.
     ground_plane : bool
         Include the 2x conducting target-panel image dipole enhancement in
-        Stage 3.
+        Stage 3 (and in the diamagnetic-cavity moment when ``B0 > 0``).
     apply_plasma_cutoff : bool
         Apply WKB plasma-cutoff attenuation (`propagation.transmission`) to
         Stage-3 EMP spectra.
+    B0 : float
+        Ambient magnetic field [T] (e.g. ``30e-6`` T in LEO, ``100e-9`` T in
+        GEO). When ``B0 > 0``, computes the geomagnetic diamagnetic cavity and
+        its low-frequency magnetic-dipole EMP in ``Scenario.cavity``.
     initial_potential : float
         Pre-existing dielectric potential [V] relative to ground before plume
         arrival (for modelling plasma-triggered ESD on pre-charged surfaces).
@@ -215,6 +224,10 @@ def run_scenario(projectile_material: str | Material,
                           separation_factor=separation_factor,
                           closure=closure, ground_plane=ground_plane,
                           apply_plasma_cutoff=apply_plasma_cutoff)
+    if B0 > 0.0:
+        sc.cavity = simulate_diamagnetic_cavity(
+            sc.expansion, B0=B0, r_sensor=r_sensor, theta_deg=theta_deg,
+            ground_plane=ground_plane)
     sc.bands = {f: emission_at_frequency(
         sc.expansion, f, r_sensor=r_sensor, theta_deg=theta_deg,
         separation_factor=separation_factor, closure=closure,

@@ -10,6 +10,7 @@ diameter: null                # m -- e.g. 0.001 for a 1 mm particle
 velocity: 50000.0       # m/s  -- NOTE: metres per second, not km/s
 angle_deg: 0.0         # from the surface normal
 
+eos_model: "linear"    # "tillotson", "tabular", or "auto" for high-v EOS
 expansion_model: "1T"  # "2T" is the better physics; see docs/PHYSICS_AUDIT.md
 
 # Initial plume R_z/R_r. CALIBRATED, not derived: 1.0 is a fixed point of the
@@ -18,6 +19,7 @@ expansion_model: "1T"  # "2T" is the better physics; see docs/PHYSICS_AUDIT.md
 # 1.33). Moves peak n_e by ~10x across its plausible range, so sweep it if
 # your result depends on plume density.
 aspect0: 0.5
+include_neutral_collisions: false
 t_end: null            # null = auto-size the integration window
 
 n_decay: 2.0
@@ -27,8 +29,13 @@ plume_expansion_factor: 3.0
 r_sensor: 0.30         # m, sensor standoff
 theta_deg: 90.0        # observation angle from the plume axis
 # Charge-separation closure -- THE dominant uncertainty in EMP amplitude.
-# "debye" is conservative, "fletcher" aggressive, and they differ by ~180x.
-# See docs/THEORY.md and the accuracy discussion in docs/EMP_UNCERTAINTY.md.
+# "debye" is conservative, "calibrated" (xi=30) matches Close 2013, and
+# "fletcher" is aggressive (~191x above debye). See docs/EMP_UNCERTAINTY.md.
 closure: debye
 separation_factor: 1.0        # the O(1) coefficient xi in delta = xi * lambda_D
+ground_plane: false           # 2x conducting-panel image dipole enhancement
+apply_plasma_cutoff: false    # WKB plasma-cutoff attenuation in Stage 3
+B0: 0.0                       # ambient geomagnetic field [T] (30e-6 for LEO)
+initial_potential: 0.0        # pre-impact dielectric surface potential [V]
+aperture_length: 0.0          # longest unsealed enclosure seam/slot [m]
 bands: [315.0e+6, 916.0e+6]

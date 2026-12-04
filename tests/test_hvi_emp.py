@@ -1470,3 +1470,114 @@ def test_frequency_domain_aperture_shielding_and_monopole_height(expansion):
     assert c_slot.shielded_V > 10.0 * c_flat.shielded_V
 
 
+# ===========================================================================
+# Phase 3: TabularEOS NPZ & registry, geomagnetic diamagnetic cavity,
+# CLI & schema validation
+# ===========================================================================
+
+def test_tabular_eos_npz_and_pipeline_registration(tmp_path):
+    """TabularEOS serializes cleanly to .npz, registers via register_tabular_eos,
+    and runs end-to-end through run_scenario(..., eos_model='tabular')."""
+    from hvi_emp.eos import (TabularEOS, TillotsonEOS, get_tillotson,
+                             register_tabular_eos, unregister_tabular_eos)
+
+    tp = get_tillotson(ALUMINIUM)
+    ref = TillotsonEOS(tp)
+    rhos = np.linspace(0.2 * tp.rho0, 3.8 * tp.rho0, 70)
+    Es = np.concatenate(([0.0], np.geomspace(1e4, 1e9, 69)))
+    P_grid = np.array([[ref.pressure(r, e) for e in Es] for r in rhos])
+    tab = TabularEOS(tp.rho0, rhos, Es, P_grid,
+                     V_spinodal=ref.spinodal_volume, name="Al-npz")
+    p = tmp_path / "al_eos.npz"
+    tab.to_npz(p)
+    reloaded = TabularEOS.from_npz(p)
+
+    register_tabular_eos("Al", reloaded)
+    try:
+        sc_tab = run_scenario("Al", "Al", mass=1e-12, velocity=50e3,
+                              eos_model="tabular", t_end=1e-5)
+        sc_til = run_scenario("Al", "Al", mass=1e-12, velocity=50e3,
+                              eos_model="tillotson", t_end=1e-5)
+        assert sc_tab.impact.P_ic == pytest.approx(sc_til.impact.P_ic, rel=0.03)
+        assert sc_tab.impact.m_plasma == pytest.approx(
+            sc_til.impact.m_plasma, rel=0.05)
+        assert sc_tab.impact.plasma.T_eV == pytest.approx(
+            sc_til.impact.plasma.T_eV, rel=0.05)
+    finally:
+        unregister_tabular_eos("Al")
+
+
+def test_diamagnetic_cavity_physics_and_limits(expansion):
+    """Diamagnetic cavity conserves energy, obeys stopping-radius energy
+    balance, bounds interior exclusion |dB| <= B0, and falls as 1/r^3 outside."""
+    from hvi_emp.magnetic import (cavity_stopping_radius,
+                                  simulate_diamagnetic_cavity)
+
+    # Exact stopping-radius energy identity
+    E_k, B0 = 1.0e-3, 30.0e-6
+    R_hemi = cavity_stopping_radius(E_k, B0, hemisphere=True)
+    R_sph = cavity_stopping_radius(E_k, B0, hemisphere=False)
+    assert (2.0 / 3.0) * np.pi * R_hemi**3 * (B0**2 / (2.0 * MU_0)) == pytest.approx(E_k, rel=1e-12)
+    assert (4.0 / 3.0) * np.pi * R_sph**3 * (B0**2 / (2.0 * MU_0)) == pytest.approx(E_k, rel=1e-12)
+
+    # Cavity ODE conservation & turnaround at R_stop
+    cav_in = simulate_diamagnetic_cavity(expansion, B0=30e-6, r_sensor=0.30)
+    assert cav_in.diagnostics["ode_energy_drift"] < 1e-6
+    assert cav_in.R_max == pytest.approx(cav_in.R_stop, rel=1e-3)
+    assert cav_in.B_peak <= cav_in.B0 * (1.0 + 1e-9)
+
+    # Exterior quasi-static magnetic dipole 1/r^3 scaling (r >> R_stop, kr << 1)
+    r1 = 5.0 * cav_in.R_stop
+    r2 = 10.0 * cav_in.R_stop
+    c1 = simulate_diamagnetic_cavity(expansion, B0=30e-6, r_sensor=r1)
+    c2 = simulate_diamagnetic_cavity(expansion, B0=30e-6, r_sensor=r2)
+    assert not c1.diagnostics["sensor_inside_cavity"]
+    assert c1.B_peak / c2.B_peak == pytest.approx(8.0, rel=0.05)
+
+    # End-to-end wiring via run_scenario(..., B0=30e-6)
+    sc = run_scenario("Fe", "Al", mass=1e-12, velocity=50e3, B0=30e-6, t_end=1e-5)
+    assert sc.cavity is not None
+    assert "Diamagnetic cavity" in sc.summary()
+
+
+def test_phase3_schema_and_cli_flags():
+    """All Phase 2 & 3 options validate in ScenarioSpec and parse in CLI."""
+    from hvi_emp.cli import build_parser
+    from hvi_emp.schema import ConfigError, validate_scenario
+
+    s = validate_scenario({
+        "projectile": "Fe", "target": "Al", "mass": 1e-12, "velocity": 50e3,
+        "eos_model": "tillotson", "expansion_model": "2T",
+        "include_neutral_collisions": True, "closure": "calibrated",
+        "ground_plane": True, "apply_plasma_cutoff": True,
+        "B0": 30e-6, "initial_potential": -1000.0, "aperture_length": 0.05,
+    })
+    assert s.eos_model == "tillotson"
+    assert s.B0 == pytest.approx(30e-6)
+    assert s.aperture_length == pytest.approx(0.05)
+
+    with pytest.raises(ConfigError, match="eos_model"):
+        validate_scenario({"eos_model": "magic"})
+    with pytest.raises(ConfigError, match="B0"):
+        validate_scenario({"B0": -1e-5})
+    with pytest.raises(ConfigError, match="B0"):
+        validate_scenario({"B0": 50.0})
+    with pytest.raises(ConfigError, match="aperture_length"):
+        validate_scenario({"aperture_length": -0.01})
+
+    parser = build_parser()
+    args = parser.parse_args([
+        "run", "--eos-model", "tillotson", "--expansion-model", "2T",
+        "--aspect0", "0.6", "--include-neutral-collisions",
+        "--closure", "calibrated", "--ground-plane", "--apply-plasma-cutoff",
+        "--B0", "30e-6", "--initial-potential", "-1000", "--aperture-length", "0.05",
+    ])
+    assert args.eos_model == "tillotson"
+    assert args.expansion_model == "2T"
+    assert args.ground_plane and args.apply_plasma_cutoff
+    assert args.include_neutral_collisions
+    assert args.B0 == pytest.approx(30e-6)
+    assert args.aperture_length == pytest.approx(0.05)
+
+
+

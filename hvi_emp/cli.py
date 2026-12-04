@@ -91,6 +91,19 @@ def _scenario_digest(sc) -> dict:
             "band_100_500MHz_V_per_m": sc.emp.band_field(1e8, 5e8),
             "band_0p5_2GHz_V_per_m": sc.emp.band_field(5e8, 2e9),
         }
+    if sc.cavity is not None:
+        d["diamagnetic_cavity"] = {
+            "B0_T": sc.cavity.B0,
+            "R_stop_m": sc.cavity.R_stop,
+            "R_max_m": sc.cavity.R_max,
+            "tau_B_s": sc.cavity.tau_B,
+            "f_characteristic_Hz": sc.cavity.f_characteristic,
+            "Re_m_peak": sc.cavity.Re_m_peak,
+            "m_peak_A_m2": sc.cavity.m_peak,
+            "B_peak_T": sc.cavity.B_peak,
+            "E_peak_V_per_m": sc.cavity.E_peak,
+            "energy_radiated_J": sc.cavity.energy_radiated,
+        }
     if sc.bands:
         d["narrowband"] = {f"{f/1e6:.0f}MHz": _jsonable(v)
                            for f, v in sc.bands.items()}
@@ -124,11 +137,21 @@ def cmd_run(args) -> int:
         angle_deg=args.angle, n_decay=args.n_decay,
         core_scale=args.core_scale,
         plume_expansion_factor=args.plume_expansion_factor,
-        t_end=args.t_end, r_sensor=args.r_sensor, theta_deg=args.theta,
+        eos_model=args.eos_model,
+        t_end=args.t_end,
+        expansion_model=args.expansion_model,
+        aspect0=args.aspect0,
+        include_neutral_collisions=args.include_neutral_collisions,
+        r_sensor=args.r_sensor, theta_deg=args.theta,
         separation_factor=args.separation_factor, closure=args.closure,
+        ground_plane=args.ground_plane,
+        apply_plasma_cutoff=args.apply_plasma_cutoff,
+        B0=args.B0,
         bands=tuple(args.bands), standoff=args.standoff,
+        initial_potential=args.initial_potential,
         loop_area=args.loop_area, wire_length=args.wire_length,
-        shielding_dB=args.shielding_db)
+        shielding_dB=args.shielding_db,
+        aperture_length=args.aperture_length)
     print(sc.summary())
     if args.json:
         with open(args.json, "w") as fh:
@@ -140,9 +163,16 @@ def cmd_run(args) -> int:
 def cmd_sweep(args) -> int:
     from .pipeline import velocity_sweep
     v = np.linspace(args.vmin, args.vmax, args.n)
-    res = velocity_sweep(args.projectile, args.target, mass=args.mass,
-                         velocities=v, t_end=args.t_end,
-                         closure=args.closure)
+    res = velocity_sweep(
+        args.projectile, args.target, mass=args.mass,
+        velocities=v, t_end=args.t_end,
+        eos_model=args.eos_model,
+        expansion_model=args.expansion_model,
+        aspect0=args.aspect0,
+        include_neutral_collisions=args.include_neutral_collisions,
+        closure=args.closure,
+        ground_plane=args.ground_plane,
+        apply_plasma_cutoff=args.apply_plasma_cutoff)
     print(f"{'v [km/s]':>10}{'m_vap/m_p':>12}{'T_e [eV]':>11}{'Zbar':>9}"
           f"{'Q_frozen [C]':>15}{'E@916MHz [V/m]':>17}")
     for i in range(len(v)):
@@ -243,11 +273,28 @@ def build_parser() -> argparse.ArgumentParser:
         q.add_argument("--target", default="Al", help="target material")
         q.add_argument("--mass", type=float, default=1e-12,
                        help="projectile mass [kg]")
+        q.add_argument("--eos-model", dest="eos_model", default="linear",
+                       choices=["linear", "tillotson", "tabular", "auto"],
+                       help="Stage-1 equation of state")
+        q.add_argument("--expansion-model", dest="expansion_model",
+                       default="1T", choices=["1T", "2T"],
+                       help="Stage-2 plume model (1T or 2T)")
+        q.add_argument("--aspect0", type=float, default=0.5,
+                       help="initial plume R_z/R_r aspect ratio")
+        q.add_argument("--include-neutral-collisions",
+                       dest="include_neutral_collisions", action="store_true",
+                       help="include electron-neutral collisions in transition")
         q.add_argument("--t-end", dest="t_end", type=float, default=None,
                        help="expansion integration end time [s]")
         q.add_argument("--closure", default="debye",
-                       choices=["debye", "fletcher"],
+                       choices=["debye", "calibrated", "fletcher"],
                        help="charge-separation closure")
+        q.add_argument("--ground-plane", dest="ground_plane",
+                       action="store_true",
+                       help="include 2x conducting-panel image dipole")
+        q.add_argument("--apply-plasma-cutoff", dest="apply_plasma_cutoff",
+                       action="store_true",
+                       help="apply WKB plasma-cutoff attenuation in Stage 3")
         q.add_argument("--json", default=None, help="write results to JSON")
 
     r = sub.add_parser("run", help="run one full scenario")
@@ -266,15 +313,23 @@ def build_parser() -> argparse.ArgumentParser:
                    help="sensor standoff [m]")
     r.add_argument("--theta", type=float, default=90.0,
                    help="angle from dipole axis [deg]")
+    r.add_argument("--B0", dest="B0", type=float, default=0.0,
+                   help="ambient geomagnetic field [T] (e.g. 30e-6 for LEO)")
     r.add_argument("--bands", type=float, nargs="*",
                    default=[315e6, 916e6], help="antenna frequencies [Hz]")
     r.add_argument("--standoff", type=float, default=0.10,
                    help="charged-surface standoff [m]")
+    r.add_argument("--initial-potential", dest="initial_potential",
+                   type=float, default=0.0,
+                   help="pre-impact dielectric surface potential [V]")
     r.add_argument("--loop-area", dest="loop_area", type=float, default=1e-2)
     r.add_argument("--wire-length", dest="wire_length", type=float,
                    default=0.10)
     r.add_argument("--shielding-db", dest="shielding_db", type=float,
                    default=40.0)
+    r.add_argument("--aperture-length", dest="aperture_length", type=float,
+                   default=0.0,
+                   help="longest unsealed enclosure seam/slot [m]")
     r.set_defaults(func=cmd_run)
 
     s = sub.add_parser("sweep", help="charge yield vs impact speed")

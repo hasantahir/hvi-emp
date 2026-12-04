@@ -40,7 +40,7 @@ geometry and non-ideal MHD behind a single CMake flag, PIConGPU is GPU-native
 with probe particles that stand in for a physical antenna. Every bridge
 writes complete, runnable inputs whether or not its solver is installed.
 
-**→ [`docs/PHYSICS_AUDIT.md`](docs/PHYSICS_AUDIT.md) — 562 invariant checks**
+**→ [`docs/PHYSICS_AUDIT.md`](docs/PHYSICS_AUDIT.md) — 567 invariant checks**
 (`python scripts/physics_audit.py`), the **fourteen** real physics bugs they
 caught across Stages 1–4 and solver bridges, and the open discrepancies that
 are deliberately *not* hidden by widening a tolerance.
@@ -150,15 +150,17 @@ Narrowband response (resonant-shell model):
 
 For higher-fidelity physics without changing any code, opt into:
 
-* `eos_model="tillotson"` (or `"auto"`) — nonlinear Tillotson EOS with exact
-  isentropic release ODE for `Al`, `Fe`, `Cu` (plus `TabularEOS` for
-  SESAME/ANEOS tables),
+* `eos_model="tillotson"` / `"tabular"` / `"auto"` — nonlinear Tillotson EOS
+  with exact isentropic release ODE for `Al`, `Fe`, `Cu`, or registered
+  SESAME/ANEOS `.npz` tables via `TabularEOS` + `register_tabular_eos`,
 * `expansion_model="2T"` — two-temperature non-equilibrium Stage 2
   ($T_e \neq T_i$),
 * `include_neutral_collisions=True` — electron–neutral momentum transfer in
   weakly ionised plumes,
 * `ground_plane=True` / `apply_plasma_cutoff=True` — conducting-panel image
   dipole and WKB evanescence cutoff,
+* `B0=30e-6` — geomagnetic diamagnetic cavity (Raizer 1963) and low-frequency
+  magnetic-dipole EMP (`Scenario.cavity`),
 * `aperture_length=0.05` — Bethe slot-aperture shielding roll-off in Stage 4.
 
 The plume's initial aspect ratio is `scenario.aspect0`, default 0.5. It is
@@ -176,6 +178,7 @@ measurement excludes. See [`docs/PHYSICS_AUDIT.md`](docs/PHYSICS_AUDIT.md).
 | 2 | `expansion.py` | plume state → density/temperature history, freeze-out, collisionless transition |
 | 2′ | `expansion_2t.py` | same, but $T_e \neq T_i$ with non-equilibrium ionisation (`expansion_model="2T"`) |
 | 3 | `emp.py` | transition state → dipole source, spectrum, waveform at a sensor |
+| 3′ | `magnetic.py` | plume + ambient $B_0$ → diamagnetic cavity, $\mathrm{Re}_m$, low-frequency magnetic-dipole EMP |
 | 4 | `coupling.py` | plume + EMP → implicit surface charging, ESD risk, frequency-domain harness voltages |
 
 Supporting: `eos.py` (Hugoniot, Vinet cold curve, Tillotson & tabular EOS, release),
@@ -215,7 +218,7 @@ scripts/install_solvers.sh --dry-run all    # then drop --dry-run
 
 ```bash
 python -m pytest tests/ -q          # full test suite (+1 CUDA test, skipped without a device)
-python scripts/physics_audit.py     # 562 invariant checks across parameter space (0 warnings)
+python scripts/physics_audit.py     # 567 invariant checks across parameter space (0 warnings)
 python scripts/benchmark.py         # where the time goes on this machine
 python -m hvi_emp validate          # 36 comparisons with published data (34/36 pass, 2 known_open)
 python -m hvi_emp doctor            # what this machine can run + self-test
@@ -294,11 +297,13 @@ the field, and this framework reproduces it rather than hiding it.
 Other gaps: **oblique incidence only reduces the normal velocity component** —
 the plume stays axisymmetric about the surface normal at every angle and never
 becomes downrange-directed, so any slice perpendicular to the normal is a
-perfect circle by construction (see `docs/THEORY.md`); no magnetic field (so no
-diamagnetic-cavity emission), no dust–plasma coupling, no target bias, no line
-radiation (so `radiation.py` gives a *lower bound* on radiative losses), and
-ionisation state still sits below LMD-style pressure ionisation at very high
-density. Full discussion in [`docs/THEORY.md`](docs/THEORY.md) §7.
+perfect circle by construction (see `docs/THEORY.md`); magnetic-field physics
+in the reduced chain is limited to the Raizer diamagnetic cavity (`B0 > 0`,
+no 3-D MHD flute/interchange instabilities — use `OpenMHD` or `Idefix` for
+those); no dust–plasma coupling, no target bias, no line radiation (so
+`radiation.py` gives a *lower bound* on radiative losses), and ionisation state
+still sits below LMD-style pressure ionisation at very high density. Full
+discussion in [`docs/THEORY.md`](docs/THEORY.md) §7.
 
 ## Materials
 

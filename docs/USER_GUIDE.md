@@ -310,7 +310,7 @@ you can replace any one of them. See §10.
 | `n_decay` | `2.0` | shock-decay exponent, `P ~ r^-n` |
 | `core_scale` | `1.0` | isobaric-core radius / projectile radius |
 | `plume_expansion_factor` | `3.0` | Stage-1 → Stage-2 handoff density |
-| `eos_model` | `"linear"` | `"linear"`, `"tillotson"` (`Al`, `Fe`, `Cu`), or `"auto"` |
+| `eos_model` | `"linear"` | `"linear"`, `"tillotson"` (`Al`, `Fe`, `Cu`), `"tabular"`, or `"auto"` |
 | `t_end` | `None` | expansion end time [s]; auto if `None` |
 | `expansion_model` | `"1T"` | `"1T"` (equilibrium Saha + freeze-out) or `"2T"` ($T_e \neq T_i$) |
 | `aspect0` | `0.5` | initial `R_z / R_r` (calibrated to cosine angular law; `1.0` = isotropic) |
@@ -320,8 +320,9 @@ you can replace any one of them. See §10.
 | `f_max` | `5e9` | top of the reported spectrum [Hz] |
 | `separation_factor` | `1.0` | charge displacement / Debye length |
 | `closure` | `"debye"` | `"debye"` (lower bound), `"calibrated"` (ξ=30), or `"fletcher"` (upper bound) |
-| `ground_plane` | `False` | include 2× conducting-panel image dipole enhancement |
+| `ground_plane` | `False` | include 2× conducting-panel image dipole enhancement (Stage 3 + cavity) |
 | `apply_plasma_cutoff` | `False` | apply WKB evanescence attenuation below local $\omega_{pe}$ |
+| `B0` | `0.0` | ambient geomagnetic field [T] (e.g. `30e-6` in LEO); populates `sc.cavity` |
 | `bands` | `(315e6, 916e6)` | narrowband antenna frequencies [Hz] |
 | `standoff` | `0.10` | distance to the charged surface [m] |
 | `initial_potential` | `0.0` | pre-impact dielectric surface potential [V] (e.g. `-1000.0` in GEO) |
@@ -561,7 +562,7 @@ for v in 30e3 40e3 50e3 60e3 72e3; do
 done
 ```
 
-### 7.9 High-fidelity run (Tillotson EOS + 2T + ground plane + aperture shielding)
+### 7.9 High-fidelity run (Tillotson EOS + 2T + geomagnetic cavity + aperture shielding)
 
 ```python
 from hvi_emp import run_scenario
@@ -573,10 +574,31 @@ sc = run_scenario(
     include_neutral_collisions=True, # electron-neutral damping at low Zbar
     ground_plane=True,               # 2x conducting-panel image dipole
     apply_plasma_cutoff=True,        # WKB evanescence below local omega_pe
+    B0=30e-6,                        # LEO geomagnetic field [T] -> sc.cavity
     initial_potential=-1000.0,       # pre-charged GEO dielectric [V]
     aperture_length=0.05,            # 5 cm unsealed enclosure seam [m]
 )
 print(sc.summary())
+```
+
+The same options are available from the CLI:
+
+```bash
+python -m hvi_emp run --eos-model tillotson --expansion-model 2T \
+  --include-neutral-collisions --ground-plane --apply-plasma-cutoff \
+  --B0 30e-6 --initial-potential -1000 --aperture-length 0.05 --json out.json
+```
+
+### 7.10 Registering an external SESAME / ANEOS tabular EOS
+
+```python
+from hvi_emp import TabularEOS, register_tabular_eos, run_scenario
+
+# Load an exported SI-unit P(rho, E) grid (.npz with rho0, rho_grid, E_grid, P_table)
+al_table = TabularEOS.from_npz("sesame_3720_al.npz")
+register_tabular_eos("Al", al_table)
+
+sc = run_scenario("Al", "Al", mass=1e-12, velocity=50e3, eos_model="tabular")
 ```
 
 ---

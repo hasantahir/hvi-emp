@@ -93,6 +93,7 @@ def run_one(scenario: dict) -> dict:
         "mass_kg": float(mass), "velocity_m_s": float(vel),
         "diameter_m": float(diam) if diam else None,
         "angle_deg": float(angle),
+        "eos_model": kw.get("eos_model", "linear"),
         "expansion_model": kw.get("expansion_model", "1T"),
         "peak_pressure_GPa": float(sc.impact.P_ic) / 1e9,
         "vapour_mass_kg": float(sc.impact.m_vapour),
@@ -107,6 +108,15 @@ def run_one(scenario: dict) -> dict:
             "Q_frozen_C": float(sc.expansion.Q_final),
             "v_z_asymptotic_m_s": float(sc.expansion.v_z[-1]),
             "n_e_peak_m3": float(np.max(sc.expansion.n_e)),
+        })
+    if sc.cavity is not None:
+        out.update({
+            "B0_T": float(sc.cavity.B0),
+            "cavity_R_stop_m": float(sc.cavity.R_stop),
+            "cavity_f_char_Hz": float(sc.cavity.f_characteristic),
+            "cavity_Re_m_peak": float(sc.cavity.Re_m_peak),
+            "cavity_B_peak_T": float(sc.cavity.B_peak),
+            "cavity_E_peak_V_m": float(sc.cavity.E_peak),
         })
     if band.get("reached"):
         out["E_916MHz_V_m"] = float(band["E_peak"])

@@ -550,6 +550,36 @@ check("Bethe slot shielding == 0 dB at half-wave resonance",
       abs(se_res) < 1e-9, f"SE={se_res:.3e} dB")
 
 # ===========================================================================
+hr("18. Phase 3 -- Geomagnetic diamagnetic cavity invariants")
+# ===========================================================================
+from hvi_emp.constants import MU_0
+from hvi_emp.magnetic import cavity_stopping_radius, simulate_diamagnetic_cavity
+
+R_b_test = cavity_stopping_radius(1e-3, 30e-6, hemisphere=True)
+E_excl = (2.0 / 3.0) * np.pi * R_b_test**3 * (30e-6)**2 / (2.0 * MU_0)
+check("diamagnetic R_B excluded magnetic energy == E_k",
+      abs(E_excl - 1e-3) / 1e-3 < 1e-12, f"{E_excl:.6e} vs 1e-3")
+
+cav_in = simulate_diamagnetic_cavity(sc_emp.expansion, B0=30e-6, r_sensor=0.30)
+check("diamagnetic cavity ODE energy drift < 1e-6",
+      cav_in.diagnostics["ode_energy_drift"] < 1e-6,
+      f"drift={cav_in.diagnostics['ode_energy_drift']:.2e}")
+check("diamagnetic cavity reaches R_stop",
+      abs(cav_in.R_max - cav_in.R_stop) / cav_in.R_stop < 1e-3,
+      f"R_max={cav_in.R_max:.4f} vs R_stop={cav_in.R_stop:.4f}")
+check("diamagnetic interior flux exclusion |dB| <= B0",
+      cav_in.B_peak <= cav_in.B0 * (1.0 + 1e-9),
+      f"B_peak={cav_in.B_peak:.3e} vs B0={cav_in.B0:.3e}")
+
+cav_far1 = simulate_diamagnetic_cavity(sc_emp.expansion, B0=30e-6,
+                                       r_sensor=5.0 * cav_in.R_stop)
+cav_far2 = simulate_diamagnetic_cavity(sc_emp.expansion, B0=30e-6,
+                                       r_sensor=10.0 * cav_in.R_stop)
+check("diamagnetic exterior quasi-static field falls as 1/r^3",
+      abs(cav_far1.B_peak / cav_far2.B_peak - 8.0) < 0.4,
+      f"ratio={cav_far1.B_peak / cav_far2.B_peak:.3f} vs 8.0")
+
+# ===========================================================================
 hr("SUMMARY")
 # ===========================================================================
 print(f"  passed : {len(OK)}")

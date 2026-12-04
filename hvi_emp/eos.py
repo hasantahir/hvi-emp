@@ -269,8 +269,13 @@ def impedance_match(projectile: Material, target: Material,
                                 eos_model=eos_model)["P"]
             return pt - pp
 
-        u = float(brentq(_dp, 1e-12 * v_impact, (1.0 - 1e-12) * v_impact,
-                         rtol=1e-11, maxiter=200))
+        u_lo = 1e-12 * v_impact
+        u_hi = (1.0 - 1e-12) * v_impact
+        if isinstance(t_proj, TabularEOS):
+            u_lo = max(u_lo, v_impact - 0.999 * t_proj.max_up)
+        if isinstance(t_tgt, TabularEOS):
+            u_hi = min(u_hi, 0.999 * t_tgt.max_up)
+        u = float(brentq(_dp, u_lo, u_hi, rtol=1e-11, maxiter=200))
         tgt = hugoniot_state(target, u, warn=warn, eos_model=eos_model)
         prj = hugoniot_state(projectile, v_impact - u, warn=warn,
                              eos_model=eos_model)
@@ -385,7 +390,10 @@ def max_admissible_pressure(mat: Material, eos_model: str = "linear") -> float:
     fit reaches infinite compression at ``up = c0/(1-s)``. Tillotson has a
     finite compression ratio at arbitrarily high pressure.
     """
-    if _resolve_tillotson(mat, eos_model) is not None:
+    teos = _resolve_tillotson(mat, eos_model)
+    if teos is not None:
+        if isinstance(teos, TabularEOS):
+            return 0.999 * teos.max_pressure
         return np.inf
     lim = compression_limit_velocity(mat)
     if not np.isfinite(lim):
@@ -777,11 +785,52 @@ class TabularEOS:
         return {"up": up, "Us": Us, "P": P_H, "rho": rho,
                 "V": 1.0 / rho, "E": E_H}
 
+    def _compute_max_hugoniot(self) -> None:
+        """Find the highest density on rho_grid whose Hugoniot lies in E_grid."""
+        if hasattr(self, "_max_up_cache"):
+            return
+        r_lo = float(self.rho0)
+        r_hi = float(self.rho_grid[-1])
+        try:
+            st = self._hugoniot_at_rho(r_hi)
+            self._max_rho_cache = r_hi
+            self._max_up_cache = float(st["up"])
+            self._max_P_cache = float(st["P"])
+            return
+        except ValueError:
+            pass
+        best_rho, best_st = r_lo, self._hugoniot_at_rho(r_lo)
+        lo, hi = r_lo, r_hi
+        for _ in range(40):
+            mid = 0.5 * (lo + hi)
+            try:
+                st = self._hugoniot_at_rho(mid)
+                best_rho, best_st = mid, st
+                lo = mid
+            except ValueError:
+                hi = mid
+        self._max_rho_cache = float(best_rho)
+        self._max_up_cache = float(best_st["up"])
+        self._max_P_cache = float(best_st["P"])
+
+    @property
+    def max_up(self) -> float:
+        """Highest particle velocity [m/s] reachable on this table's Hugoniot."""
+        self._compute_max_hugoniot()
+        return self._max_up_cache
+
+    @property
+    def max_pressure(self) -> float:
+        """Highest Hugoniot pressure [Pa] reachable on this table."""
+        self._compute_max_hugoniot()
+        return self._max_P_cache
+
     def hugoniot_state(self, up: float) -> dict:
         if up <= 0.0:
             return self._hugoniot_at_rho(self.rho0)
-        r_max = float(self.rho_grid[-1])
-        r_lo = self.rho0 * (1.0 + 1e-6)
+        self._compute_max_hugoniot()
+        r_max = self._max_rho_cache
+        r_lo = self.rho0
         r_hi = min(self.rho0 * 1.02, r_max)
         while r_hi <= r_max:
             st = self._hugoniot_at_rho(r_hi)
@@ -796,6 +845,28 @@ class TabularEOS:
         rho = float(brentq(lambda r: self._hugoniot_at_rho(r)["up"] - up,
                            r_lo, r_hi, rtol=1e-9, maxiter=200))
         return self._hugoniot_at_rho(rho)
+
+    def particle_velocity_from_pressure(self, P: float) -> float:
+        """Invert tabular Hugoniot P(up) = P for up [m/s]."""
+        if P <= 0.0:
+            return 0.0
+        self._compute_max_hugoniot()
+        r_max = self._max_rho_cache
+        r_lo = self.rho0
+        r_hi = min(self.rho0 * 1.02, r_max)
+        while r_hi <= r_max:
+            st = self._hugoniot_at_rho(r_hi)
+            if st["P"] >= P:
+                break
+            r_lo = r_hi
+            if r_hi >= r_max:
+                raise ValueError(
+                    f"{self.name}: P={P/1e9:.1f} GPa exceeds table maximum "
+                    f"({st['P']/1e9:.1f} GPa at rho={r_max:.1f})")
+            r_hi = min(self.rho0 + (r_hi - self.rho0) * 1.4, r_max)
+        rho = float(brentq(lambda r: self._hugoniot_at_rho(r)["P"] - P,
+                           r_lo, r_hi, rtol=1e-9, maxiter=200))
+        return self._hugoniot_at_rho(rho)["up"]
 
     def release_state(self, up: float) -> dict:
         from scipy.integrate import solve_ivp
@@ -829,29 +900,97 @@ class TabularEOS:
             "up": up, "eos": self.name,
         }
 
+    def to_npz(self, path) -> None:
+        """Save this table to a NumPy ``.npz`` archive (SI units)."""
+        data = {
+            "rho0": np.array(self.rho0, dtype=float),
+            "rho_grid": self.rho_grid,
+            "E_grid": self.E_grid,
+            "P_table": self.P_table,
+            "V_spinodal": np.array(self.spinodal_volume, dtype=float),
+            "name": np.array(self.name),
+        }
+        if self._t_interp is not None:
+            data["T_table"] = self._t_interp.values
+        np.savez_compressed(path, **data)
 
-def _resolve_tillotson(mat: Material, eos_model: str) -> TillotsonEOS | None:
-    """Resolve `eos_model` into a `TillotsonEOS` or None (for linear Us-Up)."""
+    @classmethod
+    def from_npz(cls, path) -> "TabularEOS":
+        """Load a `TabularEOS` saved by `to_npz` (or any SESAME/ANEOS export)."""
+        with np.load(path, allow_pickle=False) as d:
+            return cls(
+                rho0=float(d["rho0"]),
+                rho_grid=d["rho_grid"],
+                E_grid=d["E_grid"],
+                P_table=d["P_table"],
+                T_table=d["T_table"] if "T_table" in d else None,
+                V_spinodal=(float(d["V_spinodal"])
+                            if "V_spinodal" in d else None),
+                name=str(d["name"]) if "name" in d else "tabular",
+            )
+
+
+#: User-registered tabular (SESAME / ANEOS / FEOS) EOS instances by material name.
+TABULAR_LIBRARY: dict[str, TabularEOS] = {}
+
+
+def register_tabular_eos(name: str, eos: TabularEOS) -> None:
+    """Register a `TabularEOS` for material `name` (used by `eos_model='tabular'`/`'auto'`)."""
+    TABULAR_LIBRARY[name.lower()] = eos
+    phase_thresholds.cache_clear()
+
+
+def unregister_tabular_eos(name: str) -> None:
+    """Remove a registered `TabularEOS` for material `name`."""
+    TABULAR_LIBRARY.pop(name.lower(), None)
+    phase_thresholds.cache_clear()
+
+
+def get_tabular_eos(mat_or_name: Material | str) -> TabularEOS | None:
+    """Look up a registered `TabularEOS`, or None if unavailable."""
+    key = (mat_or_name.name if isinstance(mat_or_name, Material)
+           else str(mat_or_name)).lower()
+    return TABULAR_LIBRARY.get(key)
+
+
+def _resolve_tillotson(mat: Material, eos_model: str):
+    """Resolve `eos_model` into a `TabularEOS`, `TillotsonEOS`, or None (linear)."""
     if eos_model == "linear":
         return None
-    if eos_model in ("tillotson", "auto"):
+    if eos_model == "tabular":
+        tab = get_tabular_eos(mat)
+        if tab is not None:
+            return tab
+        raise KeyError(
+            f"No TabularEOS registered for {mat.name!r}. "
+            f"Registered: {sorted(TABULAR_LIBRARY)}. Supply one with "
+            "eos.register_tabular_eos(...) or use eos_model='auto'.")
+    if eos_model == "tillotson":
         tp = get_tillotson(mat)
         if tp is not None:
             return TillotsonEOS(tp)
-        if eos_model == "tillotson":
-            raise KeyError(
-                f"No verified Tillotson EOS registered for {mat.name!r}. "
-                f"Registered: {sorted(TILLOTSON_LIBRARY)}. Supply one with "
-                "eos.register_tillotson(...) or use eos_model='auto'.")
+        raise KeyError(
+            f"No verified Tillotson EOS registered for {mat.name!r}. "
+            f"Registered: {sorted(TILLOTSON_LIBRARY)}. Supply one with "
+            "eos.register_tillotson(...) or use eos_model='auto'.")
+    if eos_model == "auto":
+        tab = get_tabular_eos(mat)
+        if tab is not None:
+            return tab
+        tp = get_tillotson(mat)
+        if tp is not None:
+            return TillotsonEOS(tp)
         return None
     raise ValueError(
         f"unknown eos_model {eos_model!r}; expected 'linear', 'tillotson', "
-        "or 'auto'")
+        "'tabular', or 'auto'")
 
 
 __all__ = [
     "ImpactState", "TillotsonParams", "TillotsonEOS", "TabularEOS",
-    "TILLOTSON_LIBRARY", "register_tillotson", "get_tillotson",
+    "TILLOTSON_LIBRARY", "TABULAR_LIBRARY",
+    "register_tillotson", "get_tillotson",
+    "register_tabular_eos", "unregister_tabular_eos", "get_tabular_eos",
     "vinet_params", "cold_pressure", "cold_energy",
     "compression_limit_velocity", "max_admissible_pressure",
     "cohesive_energy_vinet", "spinodal_volume", "hugoniot_state",

@@ -30,9 +30,10 @@ from .materials import (ALUMINIUM, COPPER, DOLOMITE, GLASS, IRON, KAPTON,
                         OLIVINE, TUNGSTEN, Material, get_material,
                         list_materials)
 from .eos import (ImpactState, TabularEOS, TillotsonEOS, TillotsonParams,
-                  get_tillotson, hugoniot_state, impedance_match,
-                  phase_thresholds, register_tillotson, release_state,
-                  residual_energy, vapour_fraction)
+                  get_tabular_eos, get_tillotson, hugoniot_state,
+                  impedance_match, phase_thresholds, register_tabular_eos,
+                  register_tillotson, release_state, residual_energy,
+                  unregister_tabular_eos, vapour_fraction)
 from .ionization import (IonisationState, IonisationTable,
                          collision_frequency_ei, collision_frequency_en,
                          coupling_parameter, debye_length, get_table,
@@ -46,6 +47,9 @@ from .expansion import (ExpansionResult, simulate_expansion,
                         stopping_distance, torr_to_number_density)
 from .emp import (ChargeSeparation, EMPResult, dipole_field,
                   emission_at_frequency, resonant_density, simulate_emp)
+from .magnetic import (DiamagneticCavityResult, cavity_stopping_radius,
+                       magnetic_reynolds_number, simulate_diamagnetic_cavity,
+                       spitzer_conductivity)
 from .propagation import (cutoff_frequency, dust_optical_depth,
                           refractive_index, transmission)
 from .coupling import (ChargingResult, CouplingResult, UPSET_THRESHOLDS,
@@ -65,6 +69,7 @@ __all__ = [
     # eos
     "ImpactState", "TillotsonParams", "TillotsonEOS", "TabularEOS",
     "register_tillotson", "get_tillotson",
+    "register_tabular_eos", "unregister_tabular_eos", "get_tabular_eos",
     "hugoniot_state", "impedance_match", "release_state",
     "residual_energy", "phase_thresholds", "vapour_fraction",
     # ionisation
@@ -79,6 +84,9 @@ __all__ = [
     "torr_to_number_density",
     "ChargeSeparation", "EMPResult", "simulate_emp", "dipole_field",
     "emission_at_frequency", "resonant_density",
+    "DiamagneticCavityResult", "simulate_diamagnetic_cavity",
+    "cavity_stopping_radius", "spitzer_conductivity",
+    "magnetic_reynolds_number",
     "refractive_index", "cutoff_frequency", "transmission",
     "dust_optical_depth",
     "ChargingResult", "CouplingResult", "simulate_charging",

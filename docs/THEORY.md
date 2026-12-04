@@ -276,9 +276,12 @@ and under-heats, `hvi_emp.eos` provides:
   = -P(1/V, E)$ to zero pressure or the cold spinodal. On `Al`, this moves
   melt / incipient-vapour / complete-vapour shock thresholds from
   `94 / 374 / 1504 GPa` to `84 / 161 / 587 GPa` (matching SESAME).
-* **`TabularEOS`**: a SESAME/ANEOS-compatible bilinear $P(\rho, E)$ (and
-  optional $T(\rho, E)$) table wrapper exposing the same `hugoniot_state` and
-  `release_state` interface.
+* **`TabularEOS`** (`eos_model="tabular"` or `"auto"`): a SESAME/ANEOS-compatible
+  bilinear $P(\rho, E)$ (and optional $T(\rho, E)$) table wrapper exposing the
+  full `hugoniot_state`, `particle_velocity_from_pressure`, and `release_state`
+  interface, with `.npz` persistence (`to_npz` / `from_npz`) and global
+  registration (`register_tabular_eos`) so external tabular EOS exports run
+  directly through `run_scenario`.
 
 ---
 
@@ -524,6 +527,39 @@ amplitude are reported.
   $h_{\rm eff}(f) = (L/2)/\sqrt{1 + (\pi L/\lambda)^2}$
   (`monopole_effective_height`).
 
+### 5.8 Geomagnetic diamagnetic cavity and low-frequency EMP (`magnetic.py`)
+
+When an ambient magnetic field $B_0 > 0$ is supplied (e.g. $30\;\mu\text{T}$ in
+LEO or $100\;\text{nT}$ in GEO), `magnetic.simulate_diamagnetic_cavity`
+(wired automatically into `run_scenario(..., B0=...)` as `Scenario.cavity`)
+models the Raizer (1963) diamagnetic cavity formed by the expanding conducting
+plume:
+
+* **Magnetic stopping radius** where excluded magnetic energy equals plume
+  kinetic energy $E_k$ (hemisphere above a target panel):
+
+  $$R_B = \left(\frac{3\mu_0 E_k}{\pi B_0^2}\right)^{1/3}, \qquad
+  \tau_B = \frac{R_B}{v_0}$$
+
+* **Energy-conserving cavity ODE:**
+
+  $$\frac{\mathrm{d}^2 R_c}{\mathrm{d}t^2} = -\frac{3 v_0^2}{2 R_B^3} R_c^2$$
+
+  preserving $\tfrac{1}{2}M_{\rm pl}\dot{R}_c^2 + V_{\rm cav}(R_c)B_0^2/(2\mu_0)
+  = E_k$ through expansion, arrest at $R_B$, and collapse.
+* **Resistive screening and dipole radiation:** local Spitzer conductivity
+  $\sigma = n_e e^2 / [m_e(\nu_{ei} + \nu_{en})]$ sets the magnetic Reynolds
+  number $\mathrm{Re}_m = \mu_0 \sigma R_c v_0$ and flux-exclusion factor
+  $\chi_m = \mathrm{Re}_m / (1 + \mathrm{Re}_m)$, giving excluded magnetic
+  dipole moment $m(t) = -c_{\rm geom}(\pi/\mu_0) R_c^3 B_0 \chi_m(t)$
+  ($c_{\rm geom} = 1$ for an isolated hemisphere, $2$ for a full sphere or
+  conducting `ground_plane=True`). Outside the cavity ($r > R_c$), exact
+  near/induction/far magnetic-dipole fields (Jackson §9.3) and Larmor radiated
+  energy are evaluated; when the sensor sits inside the cavity ($r \le R_c$),
+  the exterior multipole is replaced by uniform interior flux exclusion
+  $\Delta B_{\rm in} = -B_0 \chi_m$ ($|\Delta B| \le B_0$) and Faraday's law
+  $E_\phi = -\tfrac{1}{2} r \sin\theta\,\mathrm{d}(\Delta B_{\rm in})/\mathrm{d}t$.
+
 ---
 
 ## 6. Validation
@@ -647,9 +683,12 @@ the reliable outputs.
 3. **Strongly coupled regime.** `coulomb_log(..., model="gms")` removes the
    ad-hoc floor on $\ln\Lambda$, but ideal Saha and binary-collision kinetics
    remain approximations when $\Gamma \gtrsim 1$.
-4. **No magnetic field.** Fletcher (2021) shows a diamagnetic cavity forming
-   in the geomagnetic field, collapsing as the plume thins — a genuine
-   low-frequency emission mechanism entirely absent here.
+4. **Reduced magnetic-field model.** `magnetic.py` (`B0 > 0`) captures the
+   Raizer diamagnetic cavity, resistive screening ($\mathrm{Re}_m$), and
+   low-frequency magnetic-dipole EMP, but does not resolve 3-D MHD
+   interchange/flute instabilities, diamagnetic-barrier particle acceleration,
+   or full Hall/drift physics (use the `OpenMHD`, `Idefix`, or `WarpX`
+   bridges for those).
 5. **No dust–plasma coupling.** Parker Solar Probe results suggest the dust
    component affects plume dynamics and emission; the framework treats dust
    only as a (negligible) RF scatterer.

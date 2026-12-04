@@ -285,11 +285,10 @@ def test_examples_run_without_matplotlib(tmp_path):
     blocker.write_text(
         "import sys\n"
         "class _B:\n"
-        "    def find_module(self, name, path=None):\n"
+        "    def find_spec(self, name, path=None, target=None):\n"
         "        if name == 'matplotlib' or name.startswith('matplotlib.'):\n"
-        "            return self\n"
-        "    def load_module(self, name):\n"
-        "        raise ModuleNotFoundError(name)\n"
+        "            raise ModuleNotFoundError(name)\n"
+        "        return None\n"
         "sys.meta_path.insert(0, _B())\n")
 
     runner = tmp_path / "run.py"

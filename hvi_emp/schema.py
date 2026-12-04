@@ -268,8 +268,10 @@ if USING_PYDANTIC:                                          # pragma: no cover
         diameter: float | None = None
         velocity: float = 50e3
         angle_deg: float = 0.0
+        eos_model: str = "linear"
         expansion_model: str = "1T"
         aspect0: float = 0.5
+        include_neutral_collisions: bool = False
         t_end: float | None = None
         n_decay: float = 2.0
         core_scale: float = 1.0
@@ -278,6 +280,11 @@ if USING_PYDANTIC:                                          # pragma: no cover
         theta_deg: float = 90.0
         closure: str = "debye"
         separation_factor: float = 1.0
+        ground_plane: bool = False
+        apply_plasma_cutoff: bool = False
+        B0: float = 0.0
+        initial_potential: float = 0.0
+        aperture_length: float = 0.0
         bands: tuple[float, ...] = (315e6, 916e6)
 
         @field_validator("expansion_model")
@@ -333,8 +340,10 @@ else:
         diameter: float | None = None
         velocity: float = 50e3
         angle_deg: float = 0.0
+        eos_model: str = "linear"
         expansion_model: str = "1T"
         aspect0: float = 0.5
+        include_neutral_collisions: bool = False
         t_end: float | None = None
         n_decay: float = 2.0
         core_scale: float = 1.0
@@ -343,6 +352,11 @@ else:
         theta_deg: float = 90.0
         closure: str = "debye"
         separation_factor: float = 1.0
+        ground_plane: bool = False
+        apply_plasma_cutoff: bool = False
+        B0: float = 0.0
+        initial_potential: float = 0.0
+        aperture_length: float = 0.0
         bands: tuple = (315e6, 916e6)
 
         def __post_init__(self):
@@ -397,7 +411,7 @@ def _check_scenario_fields(d: dict) -> dict:
     """Physics bounds on a scenario. Raises `ConfigError`."""
     for key in ("velocity", "mass", "angle_deg", "n_decay", "core_scale",
                 "plume_expansion_factor", "r_sensor", "theta_deg",
-                "aspect0"):
+                "aspect0", "B0", "initial_potential", "aperture_length"):
         if d.get(key) is not None:
             require_number(d[key], f"scenario field {key!r}")
     v = d.get("velocity", 0.0)
@@ -422,6 +436,10 @@ def _check_scenario_fields(d: dict) -> dict:
         raise ConfigError(
             f"angle_deg = {a!r} must be in [0, 90) from the surface normal; "
             f"90 degrees is a grazing miss, not an impact.")
+    if d.get("eos_model") not in ("linear", "tillotson", "tabular", "auto", None):
+        raise ConfigError(
+            f"eos_model must be 'linear', 'tillotson', 'tabular', or 'auto', "
+            f"got {d['eos_model']!r}")
     a0 = d.get("aspect0")
     if a0 is not None and not (0.02 <= a0 <= 5.0):
         raise ConfigError(
@@ -433,10 +451,23 @@ def _check_scenario_fields(d: dict) -> dict:
             f"angular law.")
     if d.get("closure") not in ("debye", "calibrated", "fletcher", None):
         raise ConfigError(
-            f"closure must be 'debye' (conservative), 'calibrated' (xi=15 "
+            f"closure must be 'debye' (conservative), 'calibrated' (xi=30 "
             f"from Close 2013) or 'fletcher' (aggressive), got "
-            f"{d['closure']!r}. These differ by ~184x in EMP amplitude -- "
+            f"{d['closure']!r}. These differ by ~191x in EMP amplitude -- "
             f"see docs/EMP_UNCERTAINTY.md before choosing.")
+    b0 = d.get("B0")
+    if b0 is not None and not (0.0 <= b0 <= 10.0):
+        raise ConfigError(
+            f"B0 = {b0!r} T is outside 0 - 10 T. Note the unit is TESLA "
+            f"(LEO geomagnetic field is ~30e-6 T, GEO is ~100e-9 T).")
+    ap = d.get("aperture_length")
+    if ap is not None and not (0.0 <= ap <= 10.0):
+        raise ConfigError(
+            f"aperture_length = {ap!r} m is outside 0 - 10 m.")
+    v0 = d.get("initial_potential")
+    if v0 is not None and abs(v0) > 1.0e6:
+        raise ConfigError(
+            f"initial_potential = {v0!r} V exceeds +-1 MV.")
     for f in d.get("bands") or ():
         if not (1e3 <= f <= 1e15):
             raise ConfigError(f"band frequency {f!r} Hz is implausible")

@@ -561,3 +561,31 @@ Four core closures were upgraded (all verified in Section 17 of
    Bethe slot-aperture shielding (`shielding_effectiveness_dB`,
    `monopole_effective_height`, `aperture_length`).
 
+---
+
+## Phase 3 — geomagnetic diamagnetic cavity, tabular EOS pipeline, and CLI/schema parity
+
+Section 18 of `scripts/physics_audit.py` adds 5 magnetic-cavity invariant
+checks (bringing the audit to **567 passed, 0 warned, 0 failed**):
+
+1. **Geomagnetic diamagnetic cavity & low-frequency EMP (`magnetic.py`).**
+   `simulate_diamagnetic_cavity` integrates the exact energy-conserving Raizer
+   (1963) cavity ODE (`ode_energy_drift < 1e-6`, exact turnaround at $R_B$),
+   computes Spitzer conductivity and magnetic Reynolds number $\mathrm{Re}_m$,
+   bounds interior flux exclusion to $|\Delta B| \le B_0$, and evaluates exact
+   Jackson §9.3 magnetic-dipole near/induction/far fields outside $R_c$
+   (verified $1/r^3$ quasi-static fall-off in Section 18). Wired into
+   `run_scenario(..., B0=...)` as `Scenario.cavity`.
+2. **Full `TabularEOS` pipeline & persistence (`eos.py`).** Added
+   `particle_velocity_from_pressure`, `max_up`/`max_pressure` with exact
+   bisected Hugoniot ceiling, `.npz` serialization (`to_npz` / `from_npz`),
+   and `register_tabular_eos` so external SESAME/ANEOS tables run directly
+   through `eos_model="tabular"` or `"auto"`.
+3. **CLI, Hydra & schema parity (`cli.py`, `schema.py`, `run.py`,
+   `conf/scenario/default.yaml`).** Every Phase 2 and Phase 3 option
+   (`eos_model`, `expansion_model`, `aspect0`, `include_neutral_collisions`,
+   `closure="calibrated"`, `ground_plane`, `apply_plasma_cutoff`, `B0`,
+   `initial_potential`, `aperture_length`) is validated by `ScenarioSpec` and
+   exposed consistently across the CLI, Python API, and Hydra configs.
+
+
