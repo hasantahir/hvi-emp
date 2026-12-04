@@ -512,6 +512,7 @@ def simulate_emp(exp: ExpansionResult,
             "omegas": np.array([s.omega for s in sources]),
             "gammas": np.array([s.gamma for s in sources]),
             "P_spec": P_eff,
+            "B_spec": B_spec,
         },
     )
 

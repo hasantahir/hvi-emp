@@ -40,8 +40,8 @@ geometry and non-ideal MHD behind a single CMake flag, PIConGPU is GPU-native
 with probe particles that stand in for a physical antenna. Every bridge
 writes complete, runnable inputs whether or not its solver is installed.
 
-**→ [`docs/PHYSICS_AUDIT.md`](docs/PHYSICS_AUDIT.md) — 567 invariant checks**
-(`python scripts/physics_audit.py`), the **fourteen** real physics bugs they
+**→ [`docs/PHYSICS_AUDIT.md`](docs/PHYSICS_AUDIT.md) — 575 invariant checks**
+(`python scripts/physics_audit.py`), the real physics bugs they
 caught across Stages 1–4 and solver bridges, and the open discrepancies that
 are deliberately *not* hidden by widening a tolerance.
 
@@ -218,7 +218,7 @@ scripts/install_solvers.sh --dry-run all    # then drop --dry-run
 
 ```bash
 python -m pytest tests/ -q          # full test suite (+1 CUDA test, skipped without a device)
-python scripts/physics_audit.py     # 567 invariant checks across parameter space (0 warnings)
+python scripts/physics_audit.py     # 575 invariant checks across parameter space (0 warnings)
 python scripts/benchmark.py         # where the time goes on this machine
 python -m hvi_emp validate          # 36 comparisons with published data (34/36 pass, 2 known_open)
 python -m hvi_emp doctor            # what this machine can run + self-test

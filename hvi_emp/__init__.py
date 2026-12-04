@@ -55,7 +55,8 @@ from .propagation import (cutoff_frequency, dust_optical_depth,
 from .coupling import (ChargingResult, CouplingResult, UPSET_THRESHOLDS,
                        anomaly_assessment, couple_to_structure,
                        floating_potential, monopole_effective_height,
-                       shielding_effectiveness_dB, simulate_charging)
+                       shielding_effectiveness_dB, simulate_charging,
+                       wall_shielding_dB)
 from .pipeline import Scenario, run_scenario, velocity_sweep
 
 __version__ = "1.0.0"
@@ -91,8 +92,8 @@ __all__ = [
     "dust_optical_depth",
     "ChargingResult", "CouplingResult", "simulate_charging",
     "couple_to_structure", "floating_potential", "anomaly_assessment",
-    "shielding_effectiveness_dB", "monopole_effective_height",
-    "UPSET_THRESHOLDS",
+    "shielding_effectiveness_dB", "wall_shielding_dB",
+    "monopole_effective_height", "UPSET_THRESHOLDS",
     # pipeline
     "Scenario", "run_scenario", "velocity_sweep",
 ]

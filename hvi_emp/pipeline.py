@@ -239,7 +239,8 @@ def run_scenario(projectile_material: str | Material,
     sc.coupling = couple_to_structure(sc.emp, loop_area=loop_area,
                                       wire_length=wire_length,
                                       shielding_dB=shielding_dB,
-                                      aperture_length=aperture_length)
+                                      aperture_length=aperture_length,
+                                      cavity=sc.cavity)
     sc.anomaly = anomaly_assessment(sc.charging, sc.coupling)
 
     if verbose:

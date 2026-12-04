@@ -588,4 +588,40 @@ checks (bringing the audit to **567 passed, 0 warned, 0 failed**):
    `initial_potential`, `aperture_length`) is validated by `ScenarioSpec` and
    exposed consistently across the CLI, Python API, and Hydra configs.
 
+---
+
+## Stage 4 coupling & charging audit fixes
+
+Section 15 of `scripts/physics_audit.py` adds 8 Stage-4 invariants (bringing
+the audit to **575 passed, 0 warned, 0 failed**) pinning six real Stage-4
+fixes in `coupling.py` (and `emp.py` / `pipeline.py`):
+
+1. **Eliminated 3.36× discontinuity as `aperture_length -> 0+`.** Both
+   `aperture_length == 0` and `aperture_length > 0` now run through the exact
+   same spectral `monopole_effective_height` and `shielding_effectiveness_dB`
+   pipeline.
+2. **Eliminated 56% finite-difference `dB/dt` attenuation and near-field
+   `B = E/c` mismatch.** `simulate_emp` stores exact complex `B_spec`, and
+   `couple_to_structure` differentiates via exact spectral $i\omega B(\omega)$.
+3. **Fixed instantaneous Poynting flux (2× factor) and broadband received
+   power.** Replaced the monochromatic time-average $E_{\rm pk}^2/(2 Z_0)$
+   with exact $S_{\rm peak} = \max(|E B|/\mu_0)$ plus pulse fluence and
+   broadband $A_{\rm eff}(f)$ spectral integration.
+4. **Coupled geomagnetic diamagnetic cavity (`B0 > 0`) through metallic wall
+   skin depth.** Added `wall_shielding_dB` ($20\log_{10}\cosh(d/\delta)$) and
+   wired `cavity=sc.cavity` into `couple_to_structure` and
+   `anomaly_assessment`.
+5. **Fixed breakdown $Q \ne C V$ inconsistency and phantom distant-standoff
+   ESD.** `Q_surface = C_area * V_dielectric` is now computed after breakdown
+   clipping, and pre-charged dielectrics only flag impact-triggered `esd_risk`
+   when the plume actually contacts the surface at sheath-bridging density
+   ($n_{\rm surf} \ge 10^{10}\;\text{m}^{-3}$, $\Delta V > 0$),
+   reporting peak discharge current and released capacitive energy.
+6. **Ion charge state $\bar{Z}$, ram drift, and symmetric ion retardation.**
+   Extended `floating_potential` / `_surface_currents` with exact
+   $(\bar{Z}, v_{\rm ram})$ current balance (`include_ram_current=True`,
+   `standoff_angle_deg`) and added positive-potential ion retardation to
+   `thermal_current_density`.
+
+
 

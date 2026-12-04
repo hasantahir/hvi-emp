@@ -510,22 +510,34 @@ evanescent, so this is also the only part of the plume from which that
 frequency can escape. Both the broadband spectral peak and the resonant-shell
 amplitude are reported.
 
-### 5.7 Stage 4 — self-consistent charging and Bethe aperture shielding
+### 5.7 Stage 4 — self-consistent charging, ESD, and spectral EMP/cavity coupling
 
-* **Surface charging (`coupling.simulate_charging`):** integrates the
-  dielectric surface potential $C\,\mathrm{d}\phi/\mathrm{d}t = J_i(\phi) +
-  J_e(\phi)$ with an unconditionally stable implicit backward-Euler step so an
-  uncharged surface self-limits cleanly at `floating_potential()`
-  ($J_{\rm net}(\phi_f) = 0$), while a pre-charged spacecraft dielectric
-  (`initial_potential`, e.g. $-1000$ V in GEO) discharges monotonically toward
-  $\phi_f$ (clipped at breakdown voltage).
-* **Frequency-domain enclosure shielding (`coupling.couple_to_structure`):**
-  when `aperture_length > 0`, shielding effectiveness rolls off at 20 dB/dec
-  from `shielding_dB` to 0 dB at the half-wave slot resonance
-  $f_{\rm res} = c/(2 l_{\rm ap})$ (`shielding_effectiveness_dB`), and wire
-  pickup uses the electrically-short-to-long monopole effective height
-  $h_{\rm eff}(f) = (L/2)/\sqrt{1 + (\pi L/\lambda)^2}$
-  (`monopole_effective_height`).
+* **Surface charging & plasma-triggered ESD (`coupling.simulate_charging`):**
+  integrates the dielectric surface potential $C\,\mathrm{d}\phi/\mathrm{d}t =
+  J_i(\phi) - (1-\delta)J_e(\phi)$ with an unconditionally stable implicit
+  backward-Euler step matching `floating_potential` (supporting multi-charged
+  ions $\bar{Z}_{\rm eff} = \max(\bar{Z}, 1)$, optional supersonic ion ram flux
+  $v_{\rm ram}$ via `include_ram_current=True`, and anisotropic Gaussian plume
+  geometry via `standoff_angle_deg`). An uncharged surface self-limits cleanly
+  at $\phi_f$; when bulk breakdown $|V|/d > E_{\rm bd}$ is reached, both
+  $V_{\rm dielectric}$ and $Q_{\rm surface} = C_{\rm area} V_{\rm dielectric}$
+  clip consistently. On a pre-charged dielectric (`initial_potential != 0`, e.g.
+  $-1000$ V in GEO), impact-triggered `esd_risk` requires actual sheath-bridging
+  plasma contact ($n_{\rm surf} \ge 10^{10}\;\text{m}^{-3}$ and $\Delta V > 0$),
+  reporting peak discharge current and released capacitive energy while avoiding
+  false positives when the plume never reaches the surface.
+* **Spectral EMP & geomagnetic-cavity coupling (`coupling.couple_to_structure`):**
+  evaluates $\mathrm{d}B/\mathrm{d}t$ spectrally via $i\omega B(\omega)$ (using
+  exact near-field `B_spec` when `include_near_field=True` and eliminating
+  finite-difference Nyquist attenuation), applies `monopole_effective_height`
+  $h_{\rm eff}(f) = (L/2)/\sqrt{1 + (\pi L/\lambda)^2}$ and Bethe slot-aperture
+  shielding (`shielding_effectiveness_dB`, rolling off at 20 dB/dec to 0 dB at
+  $f_{\rm res} = c/(2 l_{\rm ap})$) continuously across `aperture_length >= 0`,
+  computes exact instantaneous Poynting flux $S(t) = |E B|/\mu_0$ and broadband
+  effective-aperture received power, and couples low-frequency diamagnetic
+  cavity fields (`cavity=sc.cavity`) through conductive-wall magnetic
+  skin-depth shielding (`wall_shielding_dB`,
+  $\mathrm{SE}_{\rm wall}(f) = 20\log_{10}\cosh(d/\delta_{\rm skin})$).
 
 ### 5.8 Geomagnetic diamagnetic cavity and low-frequency EMP (`magnetic.py`)
 

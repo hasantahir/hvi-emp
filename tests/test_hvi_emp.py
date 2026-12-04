@@ -1580,4 +1580,125 @@ def test_phase3_schema_and_cli_flags():
     assert args.aperture_length == pytest.approx(0.05)
 
 
+# ===========================================================================
+# Stage 4 fixes: spectral dB/dt, aperture continuity, Poynting flux,
+# wall skin-depth & cavity coupling, breakdown Q=C*V, plasma-triggered ESD,
+# ion ram/Zbar sheath balance, and symmetric ion retardation
+# ===========================================================================
 
+def test_stage4_coupling_continuity_poynting_and_cavity(expansion):
+    """couple_to_structure is continuous as aperture_length -> 0+, uses exact
+    instantaneous Poynting flux S = max(|E*B|/mu0), handles near-field B_spec,
+    and couples low-frequency diamagnetic cavity fields through wall skin depth."""
+    from hvi_emp.constants import C_LIGHT, MU_0
+    from hvi_emp.coupling import (anomaly_assessment, couple_to_structure,
+                                  simulate_charging, wall_shielding_dB)
+    from hvi_emp.emp import simulate_emp
+    from hvi_emp.magnetic import simulate_diamagnetic_cavity
+
+    emp = simulate_emp(expansion, r_sensor=0.30, f_max=5e9)
+    c0 = couple_to_structure(emp, shielding_dB=40.0, aperture_length=0.0)
+    c_tiny = couple_to_structure(emp, shielding_dB=40.0, aperture_length=1e-9)
+
+    # Zero discontinuity as aperture_length -> 0+
+    assert c_tiny.diagnostics["V_loop_shielded"] == pytest.approx(
+        c0.diagnostics["V_loop_shielded"], rel=1e-9)
+    assert c_tiny.diagnostics["V_monopole_shielded"] == pytest.approx(
+        c0.diagnostics["V_monopole_shielded"], rel=1e-9)
+    assert c0.diagnostics["V_loop_shielded"] == pytest.approx(
+        c0.V_loop_peak * 1e-2, rel=1e-9)
+    assert c0.diagnostics["V_monopole_shielded"] == pytest.approx(
+        c0.V_monopole_peak * 1e-2, rel=1e-9)
+
+    # Exact instantaneous Poynting flux (no spurious 1/2 time-average factor)
+    Z0 = MU_0 * C_LIGHT
+    assert c0.power_density == pytest.approx(c0.E_peak**2 / Z0, rel=1e-9)
+    assert c0.diagnostics["fluence_J_per_m2"] > 0.0
+    assert c0.diagnostics["received_energy_J"] > 0.0
+
+    # Near-field B_spec stored and used directly
+    emp_nf = simulate_emp(expansion, r_sensor=0.05, f_max=5e9,
+                          include_near_field=True)
+    assert "B_spec" in emp_nf.diagnostics
+    c_nf = couple_to_structure(emp_nf, shielding_dB=40.0, aperture_length=0.05)
+    assert c_nf.dBdt_peak > 0.0 and c_nf.shielded_V > 0.0
+
+    # Wall skin-depth magnetic shielding: 0 dB at DC, monotone increasing with f
+    assert wall_shielding_dB(0.0, 2e-3) == pytest.approx(0.0, abs=1e-12)
+    assert wall_shielding_dB(1e3, 2e-3) < wall_shielding_dB(1e5, 2e-3)
+    assert wall_shielding_dB(1e9, 2e-3) > 100.0
+
+    # Geomagnetic cavity coupling through thin metallic wall
+    cav = simulate_diamagnetic_cavity(expansion, B0=30e-6, r_sensor=0.30)
+    c_cav = couple_to_structure(emp, shielding_dB=60.0, cavity=cav,
+                                wall_thickness=1e-3)
+    assert c_cav.diagnostics["V_cavity_shielded"] > 0.0
+    assert c_cav.diagnostics["cavity_wall_SE_dB"] < 20.0
+    assert c_cav.shielded_V >= c_cav.diagnostics["V_cavity_shielded"]
+    assert "cavity coupling (LF)" in c_cav.summary()
+
+    # Anomaly verdict distinguishes cavity coupling when above CMOS upset
+    c_big_cav = couple_to_structure(emp, loop_area=100.0, shielding_dB=120.0,
+                                    cavity=cav, wall_thickness=0.5e-3)
+    ch0 = simulate_charging(expansion, standoff=0.10, initial_potential=0.0)
+    verdict = anomaly_assessment(ch0, c_big_cav)
+    assert any("diamagnetic-cavity" in p for p in verdict["pathways"])
+
+
+def test_stage4_charging_ram_breakdown_and_no_phantom_esd(expansion):
+    """Breakdown preserves Q = C*V, distant pre-charged dielectrics do not
+    falsely trigger impact ESD, ram+Zbar floating potential solves J_net=0
+    exactly, and thermal_current_density retards repelled ions symmetrically."""
+    from hvi_emp.constants import E_CHARGE
+    from hvi_emp.coupling import (_surface_currents, anomaly_assessment,
+                                  couple_to_structure, floating_potential,
+                                  simulate_charging, thermal_current_density)
+    from hvi_emp.emp import simulate_emp
+
+    # Symmetric ion retardation in thermal_current_density
+    j0 = thermal_current_density(1e18, 2.0, IRON.m_atom, charge=+E_CHARGE,
+                                 potential=0.0)
+    jp = thermal_current_density(1e18, 2.0, IRON.m_atom, charge=+E_CHARGE,
+                                 potential=+4.0)
+    assert jp / j0 == pytest.approx(np.exp(-2.0), rel=1e-12)
+
+    # Exact current balance with Zbar > 1 and supersonic v_ram > 0
+    phi_ram = floating_potential(2.0, IRON.m_atom, secondary_yield=0.3,
+                                 Zbar=2.5, v_ram=25e3)
+    phi_bohm = floating_potential(2.0, IRON.m_atom, secondary_yield=0.3)
+    assert phi_ram > phi_bohm  # higher ion flux makes surface less negative
+    _, _, j_net = _surface_currents(1e18, 2.0, IRON.m_atom, phi_ram, 0.3,
+                                    Zbar=2.5, v_ram=25e3)
+    assert abs(j_net) < 1e-9
+
+    # Ram-current and anisotropic standoff_angle_deg modes run cleanly
+    ch_ram = simulate_charging(expansion, standoff=0.02,
+                               include_ram_current=True,
+                               standoff_angle_deg=90.0)
+    assert np.min(ch_ram.V_dielectric) >= np.min(ch_ram.phi_float) * (1 + 1e-6)
+
+    # Breakdown consistency: Q_surface == C_area * V_dielectric everywhere
+    ch_bd = simulate_charging(expansion, standoff=0.02,
+                              initial_potential=-8000.0)
+    assert ch_bd.diagnostics["breakdown_saturated"]
+    assert np.allclose(ch_bd.Q_surface,
+                       ch_bd.diagnostics["C_area"] * ch_bd.V_dielectric,
+                       rtol=1e-12)
+
+    # Pre-charged dielectric far outside plume must NOT flag impact ESD
+    ch_far = simulate_charging(expansion, standoff=1000.0,
+                               initial_potential=-1000.0)
+    assert ch_far.diagnostics["discharge_delta_V"] < 1e-9
+    assert not ch_far.diagnostics["esd_triggered"]
+    assert not ch_far.esd_risk
+
+    # Pre-charged dielectric contacted by plume triggers ESD & releases energy
+    ch_hit = simulate_charging(expansion, standoff=0.01,
+                               initial_potential=-1000.0)
+    assert ch_hit.diagnostics["esd_triggered"]
+    assert ch_hit.esd_risk
+    assert ch_hit.diagnostics["discharge_energy_J"] > 0.0
+    assert ch_hit.diagnostics["peak_discharge_current_A"] > 0.0
+    emp = simulate_emp(expansion, r_sensor=0.30, f_max=5e9)
+    verdict = anomaly_assessment(ch_hit, couple_to_structure(emp))
+    assert any("plasma-triggered ESD" in p for p in verdict["pathways"])

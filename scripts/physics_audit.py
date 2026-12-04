@@ -469,8 +469,9 @@ check("band_field invariant to n_freq (2048 vs 8192)",
 # ===========================================================================
 hr("15. Stage 4 -- surface charging physical bounds")
 # ===========================================================================
-from hvi_emp.coupling import (_surface_currents, floating_potential,
-                              shielding_effectiveness_dB, simulate_charging)
+from hvi_emp.coupling import (_surface_currents, couple_to_structure,
+                              floating_potential, shielding_effectiveness_dB,
+                              simulate_charging, wall_shielding_dB)
 
 for mat_name in ("Al", "Fe", "W"):
     m_i = get_material(mat_name).m_atom
@@ -478,11 +479,45 @@ for mat_name in ("Al", "Fe", "W"):
     _, _, j_net = _surface_currents(1e18, 2.0, m_i, phi_f, 0.3)
     check(f"J_net(phi_float) == 0  [{mat_name}]", abs(j_net) < 1e-9,
           f"J_net = {j_net:.3e}")
+    phi_ram = floating_potential(2.0, m_i, secondary_yield=0.3,
+                                 Zbar=2.5, v_ram=25e3)
+    _, _, j_ram = _surface_currents(1e18, 2.0, m_i, phi_ram, 0.3,
+                                    Zbar=2.5, v_ram=25e3)
+    check(f"J_net(phi_float, Zbar+ram) == 0  [{mat_name}]", abs(j_ram) < 1e-9,
+          f"J_net = {j_ram:.3e}")
 ch0 = simulate_charging(sc_emp.expansion, standoff=0.02, initial_potential=0.0)
 check("uncharged dielectric bounded by phi_float",
       np.min(ch0.V_dielectric) >= np.min(ch0.phi_float) * (1.0 + 1e-6)
       and np.max(ch0.V_dielectric) <= 1e-9,
       f"V_diel in [{ch0.V_dielectric.min():.3f}, {ch0.V_dielectric.max():.3f}] vs min phi_f {ch0.phi_float.min():.3f}")
+ch_bd = simulate_charging(sc_emp.expansion, standoff=0.02,
+                          initial_potential=-8000.0)
+check("breakdown clipping preserves Q_surface == C_area * V_dielectric",
+      np.allclose(ch_bd.Q_surface,
+                  ch_bd.diagnostics["C_area"] * ch_bd.V_dielectric,
+                  rtol=1e-12),
+      f"max|Q - CV| = {np.max(np.abs(ch_bd.Q_surface - ch_bd.diagnostics['C_area']*ch_bd.V_dielectric)):.3e}")
+ch_far = simulate_charging(sc_emp.expansion, standoff=1000.0,
+                           initial_potential=-1000.0)
+check("pre-charged dielectric outside plume does not falsely trigger ESD",
+      not ch_far.esd_risk and ch_far.diagnostics["discharge_delta_V"] < 1e-9,
+      f"esd_risk={ch_far.esd_risk}, dV={ch_far.diagnostics['discharge_delta_V']:.3e}")
+c_flat = couple_to_structure(e_120, shielding_dB=40.0, aperture_length=0.0)
+c_pin = couple_to_structure(e_120, shielding_dB=40.0, aperture_length=1e-9)
+check("couple_to_structure continuous as aperture_length -> 0+",
+      abs(c_pin.shielded_V - c_flat.shielded_V) / max(c_flat.shielded_V, 1e-30) < 1e-9
+      and abs(c_pin.diagnostics["V_monopole_shielded"] - c_flat.diagnostics["V_monopole_shielded"])
+      / max(c_flat.diagnostics["V_monopole_shielded"], 1e-30) < 1e-9,
+      f"flat={c_flat.shielded_V:.4e} vs tiny={c_pin.shielded_V:.4e}")
+from hvi_emp.constants import MU_0 as _MU_0
+check("instantaneous peak Poynting flux S == E_peak^2 / Z0 in far field",
+      abs(c_flat.power_density - c_flat.E_peak**2 / (_MU_0 * C_LIGHT))
+      / max(c_flat.power_density, 1e-30) < 1e-9,
+      f"S={c_flat.power_density:.4e} vs E^2/Z0={c_flat.E_peak**2/(_MU_0*C_LIGHT):.4e}")
+check("wall skin-depth magnetic shielding vanishes at DC",
+      abs(wall_shielding_dB(0.0, 2e-3)) < 1e-12
+      and wall_shielding_dB(1e3, 2e-3) < wall_shielding_dB(1e6, 2e-3),
+      f"SE(0)={wall_shielding_dB(0.0, 2e-3):.3e} dB")
 
 # ===========================================================================
 hr("16. Solver bridges -- dimensional consistency")
