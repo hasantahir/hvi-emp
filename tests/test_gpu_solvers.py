@@ -1041,3 +1041,32 @@ def test_lammps_deck_dumps_what_the_postprocessor_needs():
         assert col in dump.split(), f"{col} missing from the dump"
     assert "compute         coord all coord/atom cutoff" in deck
     assert "dump_modify     d1 sort id" in deck
+
+
+def test_iter_lammps_dump_streaming_and_stride(tmp_path):
+    """iter_lammps_dump streams one frame at a time with exact data parity and
+    skips unrequested frames without parsing floats when stride > 1."""
+    from hvi_emp.solvers.lammps_postprocess import (convert_dump,
+                                                    iter_lammps_dump,
+                                                    read_lammps_dump)
+
+    path, _ = _synthetic_dump(str(tmp_path / "impact.dump"))
+    all_frames = read_lammps_dump(path)
+    assert len(all_frames) == 3
+
+    gen = iter_lammps_dump(path)
+    first = next(gen)
+    assert first.timestep == all_frames[0].timestep
+    np.testing.assert_allclose(first.data, all_frames[0].data)
+
+    strided = list(iter_lammps_dump(path, stride=2))
+    assert [f.timestep for f in strided] == [all_frames[0].timestep,
+                                             all_frames[2].timestep]
+    np.testing.assert_allclose(strided[1].data, all_frames[2].data)
+
+    out = convert_dump(path, str(tmp_path / "out_s2"), material="W",
+                       cell=8e-10, stride=2, fragments=True, verbose=False)
+    assert out["frames"] == 2
+    assert len(out["atoms"]) == 2 and len(out["grid"]) == 2
+    assert Path(out["atoms_pvd"]).is_file()
+

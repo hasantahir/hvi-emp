@@ -129,8 +129,13 @@ def stage_md(run_dir, sc, args, mani) -> StageResult:
 
     # already run under Slurm, just needs converting?
     if os.path.isfile(dump) and os.path.getsize(dump) > 0:
-        res = convert_dump(dump, out, material=args.md_material,
-                           fragments=True, name="md", verbose=False)
+        print(f"\n[md] converting {dump} ({size}) ...", flush=True)
+        res = convert_dump(
+            dump, out, material=args.md_material,
+            timestep_fs=cfg.timestep * 1e15,
+            stride=getattr(args, "md_stride", 1),
+            fragments=not getattr(args, "md_no_fragments", False),
+            name="md", verbose=True)
         return StageResult("md", "ran", f"converted {len(res['times'])} "
                            f"frames ({size})", outputs=[res["atoms_pvd"]])
 
@@ -165,8 +170,12 @@ def stage_md(run_dir, sc, args, mani) -> StageResult:
     t0 = time.perf_counter()
     from hvi_emp.solvers.lammps_stage1 import run_impact
     run_impact(cfg, screen=False)
-    res = convert_dump(dump, out, material=args.md_material, fragments=True,
-                       name="md", verbose=False)
+    res = convert_dump(
+        dump, out, material=args.md_material,
+        timestep_fs=cfg.timestep * 1e15,
+        stride=getattr(args, "md_stride", 1),
+        fragments=not getattr(args, "md_no_fragments", False),
+        name="md", verbose=True)
     return StageResult("md", "ran",
                        f"{len(res['times'])} frames ({size})",
                        outputs=[res["atoms_pvd"]],
@@ -377,10 +386,14 @@ def main(argv=None) -> int:
     ap.add_argument("--md-ps", type=float, default=None,
                     help="override the scale's production time [ps]")
     ap.add_argument("--md-dump-every", type=int, default=2000)
+    ap.add_argument("--md-stride", type=int, default=1,
+                    help="keep every N-th MD dump frame when converting")
+    ap.add_argument("--md-no-fragments", action="store_true",
+                    help="skip ejecta fragment clustering during MD conversion")
     ap.add_argument("--md-local-minutes", type=float, default=20.0,
                     help="MD longer than this is submitted, not run here")
     ap.add_argument("--movie", default=None,
-                    help="frame pattern for the composite, "
+                    help="frame pattern (or directory) for the composite, "
                          "e.g. frames/composite.%%04d.png")
     args = ap.parse_args(argv)
 
@@ -485,7 +498,11 @@ def main(argv=None) -> int:
             print("\n  nothing to render yet -- run the stages first")
             return 1
         script = os.path.join(run_dir, "composite.py")
-        write_composite_script(chapters, script, movie_path=args.movie,
+        movie = args.movie
+        if movie and (movie.endswith(os.sep) or movie.endswith("/")
+                      or os.path.isdir(movie)):
+            movie = os.path.join(movie, "composite.%04d.png")
+        write_composite_script(chapters, script, movie_path=movie,
                                font=24)
         print(f"\n  wrote {script}")
         print(f"  pvbatch {script}")

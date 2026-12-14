@@ -107,20 +107,42 @@ def nearest_neighbour_distance(pos: np.ndarray,
 
     Sampled rather than exhaustive: the median is stable long before every
     atom has been examined, and this is called on frames with millions of
-    particles.
+    particles. For very large frames (>500k atoms), builds the KD-tree on an
+    interior central spatial sub-cube (~250k atoms) so every interior probe
+    retains all of its true nearest neighbours while avoiding a full-frame
+    multi-gigabyte KD-tree.
     """
     from scipy.spatial import cKDTree
 
     pos = np.asarray(pos, dtype=float)
-    if pos.shape[0] < 2:
+    n = pos.shape[0]
+    if n < 2:
         return 0.0
+
+    rng = np.random.default_rng(0)         # deterministic: a report is a report
+    if n > 500_000:
+        centre = np.median(pos, axis=0)
+        d_inf = np.max(np.abs(pos - centre), axis=1)
+        k_box = 250_000
+        r_box = float(np.partition(d_inf, k_box)[k_box])
+        if r_box > 0.0:
+            sub_mask = d_inf <= r_box
+            sub = pos[sub_mask]
+            inner = sub[d_inf[sub_mask] <= 0.85 * r_box]
+            if inner.shape[0] >= min(sample, 1000):
+                tree = cKDTree(sub)
+                n_probe = min(sample, inner.shape[0])
+                probe = inner[rng.choice(inner.shape[0], n_probe,
+                                         replace=False)]
+                d, _ = tree.query(probe, k=2, workers=-1)
+                return float(np.median(d[:, 1]))
+
     tree = cKDTree(pos)
-    if pos.shape[0] > sample:
-        rng = np.random.default_rng(0)     # deterministic: a report is a report
-        probe = pos[rng.choice(pos.shape[0], sample, replace=False)]
+    if n > sample:
+        probe = pos[rng.choice(n, sample, replace=False)]
     else:
         probe = pos
-    d, _ = tree.query(probe, k=2)
+    d, _ = tree.query(probe, k=2, workers=-1)
     return float(np.median(d[:, 1]))
 
 

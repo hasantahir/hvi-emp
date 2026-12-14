@@ -89,39 +89,88 @@ class DumpFrame:
         return np.stack([self.col(c) for c in ("vx", "vy", "vz")], axis=-1)
 
 
-def read_lammps_dump(path: str, max_frames: int | None = None):
-    """Read a text LAMMPS dump into DumpFrames.
+def iter_lammps_dump(path: str, max_frames: int | None = None,
+                     stride: int = 1, dtype=np.float64):
+    """Stream a text LAMMPS dump one `DumpFrame` at a time.
 
-    Handles the standard ``ITEM:`` block structure and whatever column set
-    the deck asked for; it does not assume ours.
+    Uses NumPy's C-level `loadtxt(..., max_rows=n)` tokenizer and keeps only
+    a single frame in memory at once so multi-million-atom paper-scale dumps
+    (10-40 GB) convert in ~1-2 GB RAM instead of exhausting memory and swap.
+
+    Parameters
+    ----------
+    path : str
+        Path to the LAMMPS custom text dump.
+    max_frames : int or None
+        Maximum number of *yielded* frames to read.
+    stride : int
+        Keep every ``stride``-th frame (``1`` = all frames). Skipped frames
+        are fast-forwarded without parsing floats.
+    dtype : numpy dtype
+        Array dtype for frame data (default ``np.float64``).
     """
-    frames = []
+    from collections import deque
+    from itertools import islice
+
+    if stride < 1:
+        raise ValueError(f"stride must be >= 1, got {stride}")
+
+    yielded = 0
+    seen = 0
     with open(path) as fh:
         line = fh.readline()
         while line:
             if not line.startswith("ITEM: TIMESTEP"):
                 line = fh.readline()
                 continue
-            timestep = int(fh.readline().split()[0])
-            assert fh.readline().startswith("ITEM: NUMBER OF ATOMS")
+            ts_line = fh.readline()
+            if not ts_line:
+                break
+            timestep = int(ts_line.split()[0])
+            hdr_n = fh.readline()
+            assert hdr_n.startswith("ITEM: NUMBER OF ATOMS"), hdr_n
             n = int(fh.readline())
-            hdr = fh.readline()
-            assert hdr.startswith("ITEM: BOX BOUNDS"), hdr
+            hdr_box = fh.readline()
+            assert hdr_box.startswith("ITEM: BOX BOUNDS"), hdr_box
             box = np.array([[float(v) for v in fh.readline().split()[:2]]
                             for _ in range(3)])
-            hdr = fh.readline()
-            assert hdr.startswith("ITEM: ATOMS"), hdr
-            cols = tuple(hdr.split()[2:])
-            rows = np.empty((n, len(cols)), dtype=float)
-            for i in range(n):
-                rows[i] = [float(v) for v in fh.readline().split()]
-            frames.append(DumpFrame(timestep, box, cols, rows))
-            if max_frames is not None and len(frames) >= max_frames:
+            hdr_atoms = fh.readline()
+            assert hdr_atoms.startswith("ITEM: ATOMS"), hdr_atoms
+            cols = tuple(hdr_atoms.split()[2:])
+
+            keep = (seen % stride == 0)
+            seen += 1
+            if not keep:
+                if n > 0:
+                    deque(islice(fh, n), maxlen=0)
+                line = fh.readline()
+                continue
+
+            if n == 0:
+                rows = np.empty((0, len(cols)), dtype=dtype)
+            else:
+                rows = np.loadtxt(fh, dtype=dtype, max_rows=n, ndmin=2)
+                if rows.shape != (n, len(cols)):
+                    raise ValueError(
+                        f"truncated LAMMPS frame at timestep {timestep}: "
+                        f"expected ({n}, {len(cols)}), got {rows.shape}")
+            yield DumpFrame(timestep, box, cols, rows)
+            yielded += 1
+            if max_frames is not None and yielded >= max_frames:
                 break
             line = fh.readline()
-    if not frames:
+    if yielded == 0:
         raise ValueError(f"no frames parsed from {path}; is it a LAMMPS dump?")
-    return frames
+
+
+def read_lammps_dump(path: str, max_frames: int | None = None,
+                     stride: int = 1):
+    """Read a text LAMMPS dump into a list of `DumpFrame`s.
+
+    For large (>1 GB) trajectories, prefer `iter_lammps_dump` so only one
+    frame resides in memory at a time.
+    """
+    return list(iter_lammps_dump(path, max_frames=max_frames, stride=stride))
 
 
 # ---------------------------------------------------------------------------
@@ -385,26 +434,41 @@ def write_frame_vti(state: AtomState, path: str, compress: bool = True) -> str:
 def convert_dump(dump_path: str, directory: str, material="W",
                  cell: float | None = None, name: str = "md",
                  timestep_fs: float = 0.1, max_frames: int | None = None,
+                 stride: int = 1,
                  atoms: bool = True, grid: bool = True,
                  fragments: bool = False, surface: float | None = None,
                  cutoff: float | None = None,
                  verbose: bool = True) -> dict:
     """LAMMPS dump -> ParaView series of atoms and/or binned plasma fields.
 
+    Streams one frame at a time via `iter_lammps_dump` so multi-million-atom
+    paper-scale dumps stay within ~1-2 GB RAM, and caches the lattice
+    fragment-clustering cutoff from the first frame across the time series.
+
     Returns a dict of the written paths plus the per-frame peak temperature
     and ionisation, so a glance at the return value tells you whether the run
     made plasma at all.
     """
+    import time as _time
+
     os.makedirs(directory, exist_ok=True)
-    frames = read_lammps_dump(dump_path, max_frames=max_frames)
     mat = get_material(material) if isinstance(material, str) else material
     table = get_table(mat)
 
     vtp_files, vti_files, times, peaks = [], [], [], []
-    for i, fr in enumerate(frames):
+    cached_cutoff = cutoff
+    t_start = _time.perf_counter()
+
+    for i, fr in enumerate(iter_lammps_dump(dump_path, max_frames=max_frames,
+                                            stride=stride)):
+        t_fr = _time.perf_counter()
         st = analyse_frame(fr, material=mat, cell=cell, table=table)
         if fragments:
-            attach_fragments(st, material=mat, surface=surface, cutoff=cutoff)
+            attach_fragments(st, material=mat, surface=surface,
+                             cutoff=cached_cutoff)
+            if cached_cutoff is None and st.fragments is not None:
+                if st.fragments.cutoff > 0.0:
+                    cached_cutoff = st.fragments.cutoff
         t = fr.timestep * timestep_fs * 1e-15
         times.append(t)
         rec = {"timestep": fr.timestep, "t": t,
@@ -425,12 +489,20 @@ def convert_dump(dump_path: str, directory: str, material="W",
         if grid:
             vti_files.append(write_frame_vti(
                 st, os.path.join(directory, f"{name}_grid_{i:04d}.vti")))
-        if verbose and (i == 0 or i == len(frames) - 1):
-            print(f"  frame {i:3d} t={t * 1e12:8.3f} ps  "
-                  f"T_max={st.T_eV.max():7.3f} eV  "
-                  f"Zbar_max={st.Zbar.max():6.3f}")
+        if verbose:
+            dt_fr = _time.perf_counter() - t_fr
+            ej_s = (f"  ejecta={rec['n_ejecta']}"
+                    if "n_ejecta" in rec else "")
+            print(f"  frame {i:3d} step={fr.timestep:7d} "
+                  f"t={t * 1e12:8.3f} ps  "
+                  f"T_max={rec['T_eV_max']:7.3f} eV  "
+                  f"Zbar_max={rec['Zbar_max']:6.3f}{ej_s}  "
+                  f"({dt_fr:.1f}s)", flush=True)
+        # Release the multi-million-atom frame immediately before reading next
+        del st, fr
 
-    out = {"frames": len(frames), "times": times, "peaks": peaks}
+    n_frames = len(times)
+    out = {"frames": n_frames, "times": times, "peaks": peaks}
     note = ("IONISATION IS INFERRED, NOT SIMULATED.\n"
             "Classical MD has no electrons; Saha is applied to the MD "
             "density and temperature\nunder an LTE assumption. See "
@@ -449,7 +521,9 @@ def convert_dump(dump_path: str, directory: str, material="W",
     if verbose:
         Tmax = max(p["T_eV_max"] for p in peaks)
         Zmax = max(p["Zbar_max"] for p in peaks)
-        print(f"\n  peak over the run: T = {Tmax:.3f} eV, Zbar = {Zmax:.4f}")
+        tot_s = _time.perf_counter() - t_start
+        print(f"\n  converted {n_frames} frames in {tot_s:.1f}s; "
+              f"peak T = {Tmax:.3f} eV, Zbar = {Zmax:.4f}", flush=True)
         if Zmax < 1e-3:
             print("  -> no ionisation. Correct for MD-accessible velocities; "
                   "see the module docstring.")
@@ -457,6 +531,6 @@ def convert_dump(dump_path: str, directory: str, material="W",
     return out
 
 
-__all__ = ["DumpFrame", "AtomState", "read_lammps_dump", "analyse_frame",
-           "write_frame_vtp", "write_frame_vti", "convert_dump",
-           "DUMP_COLUMNS"]
+__all__ = ["DumpFrame", "AtomState", "iter_lammps_dump", "read_lammps_dump",
+           "analyse_frame", "write_frame_vtp", "write_frame_vti",
+           "convert_dump", "DUMP_COLUMNS"]
