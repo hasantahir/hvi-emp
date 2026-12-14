@@ -9,34 +9,80 @@ dist/
 .venv/
 venv/
 
-# --- generated figures (examples regenerate them) ---
+# --- logs & scheduler outputs ---
+logs/
+*.log
+*.log.*
+log.lammps
+log.cite
+log.*
+*.out
+*.err
+slurm-*.out
+slurm-*.err
+*.sbatch
+
+# --- generated figures, frames & movies ---
 figures/*.png
 figures/*.pdf
+figures/*.svg
+frames/
+*.mp4
+*.mov
+*.webm
+*.gif
 
-# --- generated solver decks and run directories ---
+# --- generated solver decks, workflow & run directories ---
 # All reproducible from the bridges; committing them adds churn without
-# adding information. Regenerate with examples/07 or scripts/run_full_chain.
+# adding information. Regenerate with examples/06-09 or scripts/run_full_chain.
 fletcher2021/
 full_chain/
+solver_decks/
+gpu_decks/
 m2c_test/
+m2c_*/
 run_*/
+runs/
 *_out/
-
-# --- solver output ---
 results/
+outputs/
+multirun/
+.snakemake/
+simOutput/
+diags/
 AtomicData/
-*.vtr
+
+# --- ParaView / VTK / visualisation files ---
 *.vti
 *.vtp
+*.vtr
+*.vtu
+*.vtm
+*.vtk
+*.pvti
+*.pvtp
+*.pvtu
 *.pvd
+*.pvsm
+*.xmf
+*.xdmf
+
+# --- LAMMPS / MD / solver binary & data outputs ---
+in.impact
 *.dump
-*.log
+*.dump.*
+*.lammpstrj
+*.restart
+*.restart.*
+*.h5
+*.hdf5
+*.bp/
+*.bp4/
+*.bp5/
+*.npz
+*.npy
 solution_*
 *_probes.txt
-
-# --- LAMMPS ---
-log.lammps
-in.impact
 
 # --- transfer archives (the repo replaces these) ---
 *.zip
@@ -47,4 +93,3 @@ in.impact
 *.swp
 .idea/
 .vscode/
-runs/
