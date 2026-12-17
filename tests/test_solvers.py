@@ -101,6 +101,28 @@ def test_deck_potential_override():
     assert "pair_style      eam/fs" in deck
 
 
+def test_deck_absorbing_boundaries_and_open_outflow():
+    from hvi_emp.solvers.lammps_stage1 import config_for_scale
+
+    cfg = config_for_scale("paper")
+    assert cfg.absorbing_boundaries is True
+    deck = generate_input_deck(cfg, potential_dir="/pot")
+    assert "boundary        f f f" in deck
+    assert "thermo_modify   lost ignore" in deck
+    assert "fix             fbottom gbottom setforce 0.0 0.0 0.0" in deck
+    assert "fix             fabsorb gabsorb langevin 300.0 300.0 $(100.0*dt)" in deck
+    assert "group           gmobile  subtract gtarget gbottom" in deck
+    assert "region          simbox block -" in deck
+
+    # Opt-out restores periodic x/y + shrink-wrapped z
+    per = generate_input_deck(
+        config_for_scale("paper", absorbing_boundaries=False),
+        potential_dir="/pot")
+    assert "boundary        p p m" in per
+    assert "thermo_modify   lost warn" in per
+    assert "fabsorb" not in per
+
+
 def test_target_auto_sizing_scales_with_projectile():
     small = LammpsImpactConfig(material="W", projectile_radius=0.5e-9)
     large = LammpsImpactConfig(material="W", projectile_radius=2.0e-9)

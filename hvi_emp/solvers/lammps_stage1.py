@@ -200,6 +200,15 @@ class LammpsImpactConfig:
     damping_walls : bool
         Add `fix viscous` damping strips at the x/y edges (the paper's
         checked-and-optional shock absorber).
+    absorbing_boundaries : bool
+        Enable non-reflecting open outflow + shock-absorbing boundaries:
+        ``boundary f f f`` with ``thermo_modify lost ignore`` (so escaping
+        ejecta leave cleanly on all faces instead of wrapping across periodic
+        x/y boundaries or stretching shrink-wrapped z domains), a frozen
+        bottom anchor (``fix setforce 0 0 0``) to prevent target recoil and
+        bottom-surface spall reflection, and a Kokkos-native ``fix langevin``
+        shock-absorbing collar around the bottom cushion and all four lateral
+        target walls. Enabled by default in `config_for_scale`.
     vacuum : float
         Vacuum gap above the surface [m].
     potential_file : str, optional
@@ -217,6 +226,10 @@ class LammpsImpactConfig:
     temperature: float = 300.0
     damping_walls: bool = False
     damping_gamma: float = 0.2
+    absorbing_boundaries: bool = False
+    absorbing_wall_cells: float = 3.0
+    bottom_fixed_cells: float = 2.0
+    lateral_outflow_pad_A: float = 15.0
     vacuum: float = 8.0e-9
     potential_file: str | None = None
     pair_style: str | None = None
@@ -327,7 +340,8 @@ def config_for_scale(scale: str = "talk", material: str = "W",
               target_cells=(n, n, int(n * 0.7)),
               t_equilibrate=2e-13,
               t_production=spec["ps"] * 1e-12,
-              timestep=timestep)
+              timestep=timestep,
+              absorbing_boundaries=True)
     kw.update(overrides)
     return LammpsImpactConfig(**kw)
 
@@ -380,20 +394,48 @@ def generate_input_deck(cfg: LammpsImpactConfig,
         "eam":       f"pair_coeff      * * {pot_path}",
     }[md.pair_style]
 
+    if cfg.absorbing_boundaries:
+        pad = max(3.0, cfg.lateral_outflow_pad_A / a0)
+        top_vac_A = max(vac_A, 6.0 * r_A + 150.0)
+        z_hi_lat = nz + (2.0 * r_A + z_gap + top_vac_A) / a0
+        z_fix = min(cfg.bottom_fixed_cells, max(1.0, nz * 0.1))
+        w_abs = min(max(cfg.absorbing_wall_cells, 9.0 / a0),
+                    nx * 0.15, ny * 0.15, nz * 0.2)
+        boundary_block = (
+            "# Open non-reflecting outflow on all faces (f f f + lost ignore):\n"
+            "# escaping ejecta leave cleanly instead of wrapping across periodic x/y\n"
+            "# or stretching shrink-wrapped z domains over empty vacuum.\n"
+            "boundary        f f f"
+        )
+        simbox_line = (
+            f"region          simbox block {-pad:.3f} {nx + pad:.3f} "
+            f"{-pad:.3f} {ny + pad:.3f} -2.000 {z_hi_lat:.3f} units lattice"
+        )
+        lost_policy = "ignore"
+    else:
+        boundary_block = (
+            "# z is shrink-wrapped (m): the box follows the ejecta instead of deleting\n"
+            "# atoms that outrun a fixed vacuum gap -- the automatic version of the\n"
+            '# paper\'s "sufficiently large vacuum in z" requirement.\n'
+            "boundary        p p m"
+        )
+        simbox_line = (
+            f"region          simbox block 0 {nx} 0 {ny} 0 "
+            f"{nz + (2*r_A + z_gap + vac_A)/a0:.3f} units lattice"
+        )
+        lost_policy = "warn"
+
     lines = f"""# Hypervelocity impact, protocol of Fraile et al., Nucl. Fusion 62, 026034 (2022)
 # {md.symbol} sphere (r = {r_A:.1f} A) -> {md.symbol} ({md.lattice}) target at {cfg.velocity/1e3:.1f} km/s
 # KE = {cfg.ke_per_atom_eV:.3f} eV/atom   (paper check: 0.952 eV x v[km/s]^2 for W)
 units           metal
 dimension       3
-# z is shrink-wrapped (m): the box follows the ejecta instead of deleting
-# atoms that outrun a fixed vacuum gap -- the automatic version of the
-# paper's "sufficiently large vacuum in z" requirement.
-boundary        p p m
+{boundary_block}
 atom_style      atomic
 
 lattice         {md.lattice} {a0:.4f}
 # target block; free surface at z = {z_top:.1f} A, vacuum above
-region          simbox block 0 {nx} 0 {ny} 0 {nz + (2*r_A + z_gap + vac_A)/a0:.3f} units lattice
+{simbox_line}
 create_box      2 simbox
 region          target block 0 {nx} 0 {ny} 0 {nz} units lattice
 create_atoms    1 region target
@@ -413,7 +455,47 @@ group           gproj type 2
 
 neighbor        2.0 bin
 neigh_modify    every 1 delay 0 check yes
+thermo_modify   lost {lost_policy}
+"""
+    if cfg.absorbing_boundaries:
+        lines += f"""
+# --- absorbing & fixed bottom/lateral boundary layers ---------------------
+# Bottom {z_fix:.2f} lattice layers are immobilised (prevents target recoil and
+# free-bottom spall reflection); a {w_abs:.2f}-cell Langevin cushion directly
+# above the bottom and along all 4 lateral walls damps incoming shock waves
+# toward {cfg.temperature:.0f} K (Kokkos GPU-native fix langevin/kk).
+region          rbottom  block 0 {nx} 0 {ny} 0 {z_fix:.2f} units lattice
+group           gbottom  region rbottom
+group           gmobile  subtract gtarget gbottom
 
+region          rabs_bot block 0 {nx} 0 {ny} {z_fix:.2f} {z_fix + w_abs:.2f} units lattice
+region          rabs_x1  block 0 {w_abs:.2f} 0 {ny} {z_fix:.2f} {nz} units lattice
+region          rabs_x2  block {nx - w_abs:.2f} {nx} 0 {ny} {z_fix:.2f} {nz} units lattice
+region          rabs_y1  block 0 {nx} 0 {w_abs:.2f} {z_fix:.2f} {nz} units lattice
+region          rabs_y2  block 0 {nx} {ny - w_abs:.2f} {ny} {z_fix:.2f} {nz} units lattice
+region          rabsorb  union 5 rabs_bot rabs_x1 rabs_x2 rabs_y1 rabs_y2
+group           gabsorb  region rabsorb
+group           gabsorb  subtract gabsorb gbottom
+
+# --- minimise, then equilibrate the mobile target at {cfg.temperature:.0f} K --------------
+velocity        gbottom set 0.0 0.0 0.0
+fix             fbottom gbottom setforce 0.0 0.0 0.0
+minimize        1.0e-6 1.0e-8 1000 10000
+
+velocity        gmobile create {cfg.temperature:.1f} {cfg.seed} mom yes rot yes
+timestep        {dt_ps:.6f}
+fix             feq gmobile nvt temp {cfg.temperature:.1f} {cfg.temperature:.1f} $(100.0*dt)
+run             {n_eq}
+unfix           feq
+
+# --- impact: uniform downward velocity, NVE interior + absorbing collar ---
+velocity        gproj set 0.0 0.0 {v_Aps:.4f} units box
+velocity        gbottom set 0.0 0.0 0.0
+fix             fnve all nve
+fix             fabsorb gabsorb langevin {cfg.temperature:.1f} {cfg.temperature:.1f} $(100.0*dt) {cfg.seed + 1}
+"""
+    else:
+        lines += f"""
 # --- minimise, then equilibrate the target at {cfg.temperature:.0f} K ------------------
 minimize        1.0e-6 1.0e-8 1000 10000
 
@@ -448,7 +530,7 @@ compute         pe all pe/atom
 compute         coord all coord/atom cutoff {r_coord:.4f}
 compute         Tall all temp
 thermo_style    custom step time temp pe ke etotal press
-thermo_modify   lost warn
+thermo_modify   lost {lost_policy}
 thermo          {max(n_run // 20, 1)}
 """
     if cfg.dump_every > 0:
@@ -720,13 +802,16 @@ def _demo(argv=None) -> int:                     # pragma: no cover - CLI
     ap.add_argument("--velocity", type=float, default=9e3, help="m/s")
     ap.add_argument("--radius", type=float, default=1.3e-9,
                     help="projectile radius [m]")
+    ap.add_argument("--absorbing", action="store_true",
+                    help="use open outflow (f f f) + frozen bottom + Langevin shock collar")
     ap.add_argument("--out", default=None, help="write the deck to this file")
     ap.add_argument("--run", action="store_true",
                     help="run it in-process (needs the lammps wheel)")
     a = ap.parse_args(argv)
 
     cfg = LammpsImpactConfig(material=a.material, velocity=a.velocity,
-                             projectile_radius=a.radius)
+                             projectile_radius=a.radius,
+                             absorbing_boundaries=a.absorbing)
     print(f"# {cfg.estimated_atom_count():,} atoms, "
           f"{cfg.ke_per_atom_eV:.2f} eV/atom, cells {cfg.resolved_cells()}")
     deck = generate_input_deck(cfg)
