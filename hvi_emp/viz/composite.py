@@ -53,7 +53,8 @@ COMPOSITE_NOTICE = ("COMPOSITE: four independent simulations of the same "
 #: what the camera interpolates through.
 CHAPTER_DEFAULTS = (
     {"stage": "md", "code": "LAMMPS", "zoom": 5.0e-9,
-     "clock": "100 ps", "what": "atoms, ejecta, fragments"},
+     "clock": "100 ps", "what": "atoms, ejecta, fragments",
+     "colour_by": "T_eV"},
     {"stage": "hydro", "code": "M2C", "zoom": 2.0e-4,
      "clock": "10 us", "what": "crater, shock, ionisation"},
     {"stage": "reduced", "code": "hvi_emp", "zoom": 4.0e-1,
@@ -63,6 +64,24 @@ CHAPTER_DEFAULTS = (
     {"stage": "pic", "code": "PIConGPU", "zoom": 1.0e-5,
      "clock": "1 ns", "what": "charge separation, the radiated pulse"},
 )
+
+#: Per-field ParaView colour presets and human-readable scalar-bar titles.
+#: Without an explicit preset ParaView uses Cool-to-Warm (blue-white-red),
+#: which renders cold MD lattices and Gaussian plumes as flat pale blue.
+_FIELD_STYLE = {
+    "T_eV": {"preset": "Plasma (matplotlib)", "title": "T [eV] (MD)",
+             "log": True, "log_floor": 0.025},
+    "Zbar": {"preset": "Inferno (matplotlib)", "title": "Zbar (INFERRED)",
+             "log": False},
+    "log10_plasma_density": {"preset": "Inferno (matplotlib)",
+                             "title": "log10 rho_p [kg/m3]", "log": False},
+    "log10_electron_density": {"preset": "Inferno (matplotlib)",
+                               "title": "log10 n_e [m-3]", "log": False},
+    "electron_density": {"preset": "Inferno (matplotlib)",
+                         "title": "n_e [m-3]", "log": True, "log_floor": 1e12},
+    "fragment_id": {"preset": "Cool to Warm (Extended)",
+                    "title": "fragment", "log": False},
+}
 
 
 @dataclass
@@ -142,7 +161,7 @@ def zoom_keyframes(chapters, hold: int = 12) -> list:
 def write_composite_script(chapters, out_path: str,
                            movie_path: str | None = None,
                            resolution=(1920, 1080),
-                           font: int = 24, hold: int = 12) -> str:
+                           font: int = 24, hold: int = 24) -> str:
     """Write the ParaView script that renders the composite.
 
     Each chapter is loaded as its own reader, shown only while the camera is
@@ -163,11 +182,15 @@ def write_composite_script(chapters, out_path: str,
             plan = opacity_plan(c.pvd, prefer=(c.colour_by,))
         except Exception:                                   # noqa: BLE001
             plan = None
+        style = _FIELD_STYLE.get(
+            c.colour_by,
+            {"preset": "Inferno (matplotlib)", "title": c.colour_by,
+             "log": False})
         ch_lines.append(
             f"    dict(name={c.stage!r}, code={c.code!r}, "
             f"pvd={os.path.abspath(c.pvd)!r}, zoom={c.zoom!r}, "
-            f"colour_by={c.colour_by!r}, banner={c.banner()!r}, "
-            f"plan={plan!r})")
+            f"colour_by={c.colour_by!r}, style={style!r}, "
+            f"banner={c.banner()!r}, plan={plan!r})")
     chapters_py = "[\n" + ",\n".join(ch_lines) + "\n]" if ch_lines else "[]"
 
     handovers = []
@@ -295,12 +318,27 @@ for c in CHAPTERS:
                                          "Point Gaussian")):
             d.Representation = "Surface"
         _try("gaussian radius",
-             lambda dd=d, g=diag: setattr(dd, "GaussianRadius", g / 250.0))
+             lambda dd=d, g=diag: setattr(dd, "GaussianRadius", g / 500.0))
         _try("shader preset",
              lambda dd=d: setattr(dd, "ShaderPreset", "Sphere"))
 
     ColorBy(d, ("POINTS", field))
     _try("rescale", lambda dd=d: dd.RescaleTransferFunctionToDataRangeOverTime())
+
+    style = c.get("style") or {{}}
+    lut = GetColorTransferFunction(field)
+    preset = style.get("preset", "Inferno (matplotlib)")
+    _try("colour preset", lambda l=lut, pr=preset: l.ApplyPreset(pr, True))
+    if style.get("log"):
+        arr_info = info.GetArray(field)
+        rng = arr_info.GetRange() if arr_info is not None else (0.0, 1.0)
+        lo_pos = max(float(style.get("log_floor", 1e-3)),
+                     float(rng[0]) if rng[0] > 0 else 0.0)
+        hi_pos = max(float(rng[1]), lo_pos * 10.0)
+        _try("log range",
+             lambda l=lut, lo_=lo_pos, hi_=hi_pos:
+             l.RescaleTransferFunction(lo_, hi_))
+        _try("log scale", lambda l=lut: setattr(l, "UseLogScale", 1))
 
     # The measured opacity ramp for THIS chapter.
     #
@@ -314,16 +352,18 @@ for c in CHAPTERS:
     # each chapter's percentiles and cell size when this script is written.
     plan = c.get("plan")
     if plan and field == plan.get("field"):
-        lut = GetColorTransferFunction(field)
         pwf = GetOpacityTransferFunction(field)
-        _try("colour range", lambda: lut.RescaleTransferFunction(plan["lo"],
-                                                                 plan["hi"]))
-        _try("opacity range", lambda: pwf.RescaleTransferFunction(plan["lo"],
-                                                                  plan["hi"]))
-        _try("opacity ramp", lambda: setattr(pwf, "Points", plan["points"]))
+        _try("colour range",
+             lambda l=lut, p_=plan: l.RescaleTransferFunction(p_["lo"],
+                                                              p_["hi"]))
+        _try("opacity range",
+             lambda pw=pwf, p_=plan: pw.RescaleTransferFunction(p_["lo"],
+                                                                p_["hi"]))
+        _try("opacity ramp",
+             lambda pw=pwf, p_=plan: setattr(pw, "Points", p_["points"]))
         _try("unit distance",
-             lambda dd=d: setattr(dd, "ScalarOpacityUnitDistance",
-                                  plan["unit_distance"]))
+             lambda dd=d, p_=plan: setattr(dd, "ScalarOpacityUnitDistance",
+                                           p_["unit_distance"]))
         print("  %-10s opacity MEASURED  map %.4g..%.4g  unit %.3e m  "
               "signal %.3f%% of voxels"
               % (c["name"], plan["lo"], plan["hi"], plan["unit_distance"],
@@ -341,6 +381,19 @@ for c in CHAPTERS:
                                           g / 100.0))
         print("  %-10s opacity ESTIMATED (frames unreadable at write time)"
               % c["name"])
+
+    def _style_bar(l=lut, s=style, f_=field):
+        bar = GetScalarBar(l, view)
+        bar.Title = s.get("title", f_)
+        bar.ComponentTitle = ""
+        bar.TitleColor = [1.0, 1.0, 1.0]
+        bar.LabelColor = [1.0, 1.0, 1.0]
+        bar.TitleFontSize = max(14, {font} - 6)
+        bar.LabelFontSize = max(12, {font} - 8)
+        bar.ScalarBarLength = 0.45
+
+    _try("scalar bar", _style_bar)
+    _try("hide bar", lambda dd=d: dd.SetScalarBarVisibility(view, 0))
     print("  %-10s %-18s bounds diag %.3e m" % (c["name"], kind, diag))
     Hide(r, view)
     readers.append((c, r, d, diag))
@@ -374,12 +427,14 @@ card.Text = ""
 
 
 def show_only(idx):
-    """Only chapter `idx` is visible."""
+    """Only chapter `idx` is visible (along with its scalar bar)."""
     for j, (c, r, d, _diag) in enumerate(readers):
         if j == idx:
             Show(r, view)
+            _try("show bar", lambda dd=d: dd.SetScalarBarVisibility(view, 1))
         else:
             Hide(r, view)
+            _try("hide bar", lambda dd=d: dd.SetScalarBarVisibility(view, 0))
     banner.Text = readers[idx][0]["banner"]
 
 
@@ -400,42 +455,48 @@ for idx, (c, r, d, diag) in enumerate(readers):
     scene = GetAnimationScene()
     scene.UpdateAnimationUsingDataTimeSteps()
 
-    # ResetCamera FIRST, then adjust. This is the fix for black frames.
+    # ResetCamera FIRST, then position at an oblique 3/4 view around the
+    # chapter's actual bounding-box centre.
     #
-    # The camera used to be positioned from the chapter's nominal zoom in
-    # metres, with the focal point assumed to be the origin, and the near
-    # and far clipping planes never touched. Across nine decades of scale
-    # the stale clipping range from the previous chapter cuts the next one
-    # away entirely -- the scene renders, and every pixel is background.
-    #
-    # ResetCamera() frames whatever is actually visible and recomputes the
-    # clipping range to match, so it is correct regardless of the data's
-    # units or whether it is centred on the origin. The nominal zoom is
-    # then only a stylistic pull-back, and cannot make the data vanish.
+    # ResetCamera() alone leaves the camera straight down +Z (so setting
+    # CameraViewUp = [0, 0, 1] was collinear with the view ray and flattened
+    # both the 3D MD crater and the expanding plume into top-down discs).
+    # Placing the camera relative to (cx, cy, cz) keeps off-origin boxes
+    # centred and resets near/far clipping planes across nine decades of scale.
     ResetCamera()
+    b = r.GetDataInformation().GetBounds()
+    cx = 0.5 * (b[0] + b[1])
+    cy = 0.5 * (b[2] + b[3])
+    cz = 0.5 * (b[4] + b[5])
+    reach = max(b[1] - b[0], b[3] - b[2], b[5] - b[4], diag * 0.5, 1e-30)
+    view.CameraFocalPoint = [cx, cy, cz]
+    view.CameraPosition = [cx + 1.6 * reach, cy - 1.2 * reach,
+                           cz + 0.9 * reach]
     view.CameraViewUp = [0.0, 0.0, 1.0]
-    _try("pull back", lambda: view.SetPropertyWithName(
-        "CameraPosition",
-        [p * 1.25 for p in view.CameraPosition]))
     _try("clip range", lambda: view.ResetCameraClippingRange())
 
-    for k in range(HOLD):
-        t = times[min(int(k * len(times) / max(HOLD, 1)), len(times) - 1)]
+    n_steps = (len(times) if 2 <= len(times) <= max(HOLD, 24)
+               else max(HOLD, 1))
+    for k in range(n_steps):
+        t = times[min(int(k * len(times) / max(n_steps, 1)), len(times) - 1)]
         scene.AnimationTime = t
         frame_out(n)
         n += 1
 
     if idx + 1 < len(readers):
-        a, b, span, factor = HANDOVERS[idx]
+        a, b_code, span, factor = HANDOVERS[idx]
+        # Trailing spacer lines lift the Lower-Center handover card cleanly
+        # above the single-line Lower-Left amber notice so they never collide.
         card.Text = ("%s  ->  %s        %s   (x%.3g)\\n"
                      "different code, different projectile size: "
-                     "a change of model, not a zoom"
-                     % (a, b, span, factor))
+                     "a change of model, not a zoom\\n \\n "
+                     % (a, b_code, span, factor))
         for k in range(8):
             frame_out(n)
             n += 1
 
 card.Text = ""
+Hide(notice, view)
 banner.Text = NOTICE
 frame_out(n)
 

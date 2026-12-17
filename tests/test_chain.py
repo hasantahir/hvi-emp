@@ -595,6 +595,19 @@ def test_composite_still_cannot_lose_its_caveat(tmp_path):
     assert txt.count("NOTICE") >= 2
 
 
+def test_composite_uses_oblique_camera_and_thermal_presets(tmp_path):
+    """Regression: composite used to look straight down +Z with default
+    Cool-to-Warm LUT (flat blue MD atoms and pale-blue plume disc) and
+    overlap the handover card with the bottom amber notice."""
+    txt = _composite_script(tmp_path)
+    assert "ApplyPreset" in txt
+    assert "Plasma (matplotlib)" in txt
+    assert "Inferno (matplotlib)" in txt
+    assert "CameraFocalPoint = [cx, cy, cz]" in txt
+    assert "cx + 1.6 * reach" in txt
+    assert "a change of model, not a zoom\\n \\n " in txt
+
+
 # ===========================================================================
 # Rebuilding a lost .pvd index (reported: 111 frames, no collection)
 # ===========================================================================

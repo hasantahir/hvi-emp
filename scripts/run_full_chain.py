@@ -475,16 +475,16 @@ def main(argv=None) -> int:
     # ------------------------------------------------------------ composite
     pvds = {}
     for name in STAGE_ORDER:
+        # For the reduced chapter ("plume expanding into vacuum"), prefer the
+        # co-moving plume series over the lab-frame impact box: the lab box
+        # has near-empty early frames where the plume occupies <0.01% of cells.
         for cand in (os.path.join(run_dir, name, f"{name}.pvd"),
                      os.path.join(run_dir, name, "md_atoms.pvd"),
+                     os.path.join(run_dir, name, "plume", "plume.pvd"),
                      os.path.join(run_dir, name, "impact", "impact.pvd")):
             if os.path.isfile(cand):
                 pvds[name] = cand
                 break
-    if "reduced" not in pvds:
-        cand = os.path.join(run_dir, "reduced", "plume", "plume.pvd")
-        if os.path.isfile(cand):
-            pvds["reduced"] = cand
 
     chapters = build_chapters(pvds, frames=args.frames)
     have = [c for c in chapters if c.available]
