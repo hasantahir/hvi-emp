@@ -69,18 +69,25 @@ CHAPTER_DEFAULTS = (
 #: Without an explicit preset ParaView uses Cool-to-Warm (blue-white-red),
 #: which renders cold MD lattices and Gaussian plumes as flat pale blue.
 _FIELD_STYLE = {
-    "T_eV": {"preset": "Plasma (matplotlib)", "title": "T [eV] (MD)",
-             "log": True, "log_floor": 0.025},
+    "T_eV": {"preset": "Black-Body Radiation", "title": "T [eV] (MD)",
+             "log": False, "range_lo": 0.05, "range_hi_frac": 0.30,
+             "range_hi_floor": 0.60, "below_color": [0.38, 0.41, 0.47]},
     "Zbar": {"preset": "Inferno (matplotlib)", "title": "Zbar (INFERRED)",
-             "log": False},
+             "log": False, "range_lo": 0.01,
+             "below_color": [0.38, 0.41, 0.47]},
     "log10_plasma_density": {"preset": "Inferno (matplotlib)",
                              "title": "log10 rho_p [kg/m3]", "log": False},
     "log10_electron_density": {"preset": "Inferno (matplotlib)",
                                "title": "log10 n_e [m-3]", "log": False},
     "electron_density": {"preset": "Inferno (matplotlib)",
-                         "title": "n_e [m-3]", "log": True, "log_floor": 1e12},
-    "fragment_id": {"preset": "Cool to Warm (Extended)",
-                    "title": "fragment", "log": False},
+                         "title": "n_e [m-3]", "log": True, "range_lo": 1e12},
+    "fragment_id": {"preset": "Turbo", "title": "fragment", "log": False,
+                    "range_lo": 0.0, "range_hi_cap": 60.0,
+                    "below_color": [0.42, 0.45, 0.50],
+                    "above_color": [0.95, 0.85, 0.35]},
+    "fragment_atoms": {"preset": "Turbo", "title": "fragment size [atoms]",
+                       "log": True, "range_lo": 1.0,
+                       "below_color": [0.42, 0.45, 0.50]},
 }
 
 
@@ -260,8 +267,11 @@ if MISSING:
 
 view = GetActiveViewOrCreate("RenderView")
 view.ViewSize = {resolution}
-view.Background = [0.0, 0.0, 0.0]
 view.UseColorPaletteForBackground = 0
+view.Background = [0.05, 0.06, 0.09]
+_try("gradient background", lambda: (
+    setattr(view, "BackgroundColorMode", "Gradient"),
+    setattr(view, "Background2", [0.01, 0.01, 0.02])))
 view.OrientationAxesVisibility = 0
 
 
@@ -321,6 +331,11 @@ for c in CHAPTERS:
              lambda dd=d, g=diag: setattr(dd, "GaussianRadius", g / 500.0))
         _try("shader preset",
              lambda dd=d: setattr(dd, "ShaderPreset", "Sphere"))
+        _try("sphere lighting", lambda dd=d: (
+            setattr(dd, "Ambient", 0.35),
+            setattr(dd, "Diffuse", 0.85),
+            setattr(dd, "Specular", 0.35),
+            setattr(dd, "SpecularPower", 25.0)))
 
     ColorBy(d, ("POINTS", field))
     _try("rescale", lambda dd=d: dd.RescaleTransferFunctionToDataRangeOverTime())
@@ -328,17 +343,38 @@ for c in CHAPTERS:
     style = c.get("style") or {{}}
     lut = GetColorTransferFunction(field)
     preset = style.get("preset", "Inferno (matplotlib)")
-    _try("colour preset", lambda l=lut, pr=preset: l.ApplyPreset(pr, True))
-    if style.get("log"):
-        arr_info = info.GetArray(field)
-        rng = arr_info.GetRange() if arr_info is not None else (0.0, 1.0)
-        lo_pos = max(float(style.get("log_floor", 1e-3)),
-                     float(rng[0]) if rng[0] > 0 else 0.0)
-        hi_pos = max(float(rng[1]), lo_pos * 10.0)
-        _try("log range",
-             lambda l=lut, lo_=lo_pos, hi_=hi_pos:
-             l.RescaleTransferFunction(lo_, hi_))
-        _try("log scale", lambda l=lut: setattr(l, "UseLogScale", 1))
+    if not _try("colour preset", lambda l=lut, pr=preset: l.ApplyPreset(pr, True)):
+        _try("fallback preset",
+             lambda l=lut: l.ApplyPreset("Inferno (matplotlib)", True))
+    if kind not in ("vtkImageData", "vtkUniformGrid", "vtkRectilinearGrid"):
+        _lo0, _hi0 = float(lut.RGBPoints[0]), float(lut.RGBPoints[-4])
+        _lo = float(style.get("range_lo", _lo0))
+        _hi = _hi0
+        if "range_hi_frac" in style:
+            _hi = min(_hi, max(float(style.get("range_hi_floor", _lo + 0.5)),
+                               _hi * float(style["range_hi_frac"])))
+        if "range_hi_cap" in style:
+            _hi = min(_hi, float(style["range_hi_cap"]))
+        if _hi <= _lo:
+            _hi = _lo + max(abs(_lo) * 0.1, 1.0)
+        if style.get("log"):
+            _lo = max(_lo, 1e-6)
+            _try("log range",
+                 lambda l=lut, lo_=_lo, hi_=_hi:
+                 l.RescaleTransferFunction(lo_, hi_))
+            _try("log scale", lambda l=lut: setattr(l, "UseLogScale", 1))
+        else:
+            _try("colour range",
+                 lambda l=lut, lo_=_lo, hi_=_hi:
+                 l.RescaleTransferFunction(lo_, hi_))
+        if "below_color" in style:
+            _try("below-range color", lambda l=lut, bc=style["below_color"]: (
+                setattr(l, "UseBelowRangeColor", 1),
+                setattr(l, "BelowRangeColor", list(bc))))
+        if "above_color" in style:
+            _try("above-range color", lambda l=lut, ac=style["above_color"]: (
+                setattr(l, "UseAboveRangeColor", 1),
+                setattr(l, "AboveRangeColor", list(ac))))
 
     # The measured opacity ramp for THIS chapter.
     #
@@ -464,14 +500,16 @@ for idx, (c, r, d, diag) in enumerate(readers):
     # Placing the camera relative to (cx, cy, cz) keeps off-origin boxes
     # centred and resets near/far clipping planes across nine decades of scale.
     ResetCamera()
+    scene.AnimationTime = times[-1]
+    r.UpdatePipeline()
     b = r.GetDataInformation().GetBounds()
     cx = 0.5 * (b[0] + b[1])
     cy = 0.5 * (b[2] + b[3])
     cz = 0.5 * (b[4] + b[5])
     reach = max(b[1] - b[0], b[3] - b[2], b[5] - b[4], diag * 0.5, 1e-30)
     view.CameraFocalPoint = [cx, cy, cz]
-    view.CameraPosition = [cx + 1.6 * reach, cy - 1.2 * reach,
-                           cz + 0.9 * reach]
+    view.CameraPosition = [cx + 1.9 * reach, cy - 1.3 * reach,
+                           cz + 0.85 * reach]
     view.CameraViewUp = [0.0, 0.0, 1.0]
     _try("clip range", lambda: view.ResetCameraClippingRange())
 

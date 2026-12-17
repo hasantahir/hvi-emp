@@ -658,21 +658,28 @@ def write_scene_for(result: dict, out_path: str, preset: str = "talk",
 #: the *contrast* between cold lattice and hot shocked material, and a
 #: sequential map buries that in the middle of the range.
 PARTICLE_STYLE = {
-    "T_eV": {"preset": "Blue Orange (divergent)",
-             "title": "temperature [eV]  (MD)", "log": False},
+    "T_eV": {"preset": "Black-Body Radiation",
+             "title": "temperature [eV]  (MD)", "log": False,
+             "below_color": [0.38, 0.41, 0.47], "range_lo": 0.05,
+             "range_hi_frac": 0.30, "range_hi_floor": 0.60},
     "Zbar": {"preset": "Inferno (matplotlib)",
-             "title": "mean charge Zbar  (INFERRED)", "log": False},
+             "title": "mean charge Zbar  (INFERRED)", "log": False,
+             "below_color": [0.38, 0.41, 0.47], "range_lo": 0.01},
     "log10_electron_density": {"preset": "Viridis (matplotlib)",
                                "title": "log10 n_e [m-3]  (INFERRED)",
                                "log": False},
-    "speed": {"preset": "Cool to Warm", "title": "speed [m/s]", "log": False},
-    "fragment_id": {"preset": "Cool to Warm (Extended)",
-                    "title": "fragment", "log": False},
-    "fragment_atoms": {"preset": "Viridis (matplotlib)",
-                       "title": "fragment size [atoms]", "log": True},
+    "speed": {"preset": "Inferno (matplotlib)", "title": "speed [m/s]",
+              "log": False, "below_color": [0.38, 0.41, 0.47]},
+    "fragment_id": {"preset": "Turbo",
+                    "title": "fragment", "log": False,
+                    "below_color": [0.42, 0.45, 0.50], "range_lo": 0.0,
+                    "range_hi_cap": 60.0, "above_color": [0.95, 0.85, 0.35]},
+    "fragment_atoms": {"preset": "Turbo",
+                       "title": "fragment size [atoms]", "log": True,
+                       "below_color": [0.42, 0.45, 0.50], "range_lo": 1.0},
     "is_ejecta": {"preset": "Cool to Warm", "title": "ejecta", "log": False},
     "ke": {"preset": "Black-Body Radiation", "title": "kinetic energy [eV]",
-           "log": False},
+           "log": False, "below_color": [0.38, 0.41, 0.47]},
 }
 
 _PARTICLE_TEMPLATE = '''#!/usr/bin/env pvpython
@@ -726,10 +733,13 @@ print("%d timesteps" % len(times))
 
 view = GetActiveViewOrCreate("RenderView")
 view.ViewSize = {resolution}
-view.Background = [0.0, 0.0, 0.0]          # black: debris reads best on it
 view.UseColorPaletteForBackground = 0
+view.Background = [0.05, 0.06, 0.09]         # deep slate: crisp metallic contrast
+_try("gradient background", lambda: (
+    setattr(view, "BackgroundColorMode", "Gradient"),
+    setattr(view, "Background2", [0.01, 0.01, 0.02])))
 view.OrientationAxesVisibility = 1
-view.OrientationAxesLabelColor = [0.8, 0.8, 0.8]
+view.OrientationAxesLabelColor = [0.85, 0.87, 0.92]
 
 # -------------------------------------------------------------------------
 # Particles
@@ -743,12 +753,47 @@ _try("point gaussian",
      lambda: setattr(ad, "Representation", "Point Gaussian"))
 _try("point radius", lambda: setattr(ad, "GaussianRadius", {radius!r}))
 _try("sphere shader", lambda: setattr(ad, "ShaderPreset", "Sphere"))
+_try("sphere lighting", lambda: (
+    setattr(ad, "Ambient", 0.35),
+    setattr(ad, "Diffuse", 0.85),
+    setattr(ad, "Specular", 0.35),
+    setattr(ad, "SpecularPower", 25.0)))
 ColorBy(ad, ("POINTS", COLOUR_BY))
 ad.RescaleTransferFunctionToDataRangeOverTime()
 
+STYLE = {style_dict!r}
 lut = GetColorTransferFunction(COLOUR_BY)
-lut.ApplyPreset({style_preset!r}, True)
-lut.UseLogScale = {log_flag}
+if not _try("colour preset", lambda: lut.ApplyPreset(STYLE["preset"], True)):
+    _try("fallback preset", lambda: lut.ApplyPreset("Inferno (matplotlib)", True))
+
+# Rescale so cold target / non-ejecta render as bright metallic silver-grey
+# (BelowRangeColor) and the active hot/ejecta signal spans the full vibrant
+# palette instead of being compressed into the bottom 2% dark navy.
+_lo0, _hi0 = float(lut.RGBPoints[0]), float(lut.RGBPoints[-4])
+_lo = float(STYLE.get("range_lo", _lo0))
+_hi = _hi0
+if "range_hi_frac" in STYLE:
+    _hi = min(_hi, max(float(STYLE.get("range_hi_floor", _lo + 0.5)),
+                       _hi * float(STYLE["range_hi_frac"])))
+if "range_hi_cap" in STYLE:
+    _hi = min(_hi, float(STYLE["range_hi_cap"]))
+if _hi <= _lo:
+    _hi = _lo + max(abs(_lo) * 0.1, 1.0)
+if STYLE.get("log"):
+    _lo = max(_lo, 1e-6)
+    lut.RescaleTransferFunction(_lo, _hi)
+    lut.UseLogScale = 1
+else:
+    lut.RescaleTransferFunction(_lo, _hi)
+    lut.UseLogScale = 0
+if "below_color" in STYLE:
+    _try("below-range color", lambda: (
+        setattr(lut, "UseBelowRangeColor", 1),
+        setattr(lut, "BelowRangeColor", list(STYLE["below_color"]))))
+if "above_color" in STYLE:
+    _try("above-range color", lambda: (
+        setattr(lut, "UseAboveRangeColor", 1),
+        setattr(lut, "AboveRangeColor", list(STYLE["above_color"]))))
 ad.SetScalarBarVisibility(view, 1)
 bar = GetScalarBar(lut, view)
 bar.Title = {style_title!r}
@@ -772,21 +817,26 @@ note.Text = ("MD: positions and temperature are simulated. "
              "IONISATION IS INFERRED -- classical MD has no electrons.")
 noted = Show(note, view, "TextSourceRepresentation")
 noted.FontSize = {font}
-noted.Color = [0.7, 0.72, 0.8]
+noted.Color = [0.78, 0.80, 0.86]
 noted.WindowLocation = "Lower Left Corner"
 
+# Measure bounds at the FINAL timestep so the expanded splash crown and
+# ejecta plume fit completely inside the frame instead of clipping at the top.
+scene = GetAnimationScene()
+scene.UpdateAnimationUsingDataTimeSteps()
+scene.AnimationTime = times[-1]
 atoms.UpdatePipeline()
 b = atoms.GetDataInformation().GetBounds()
 cx, cy, cz = 0.5*(b[0]+b[1]), 0.5*(b[2]+b[3]), 0.5*(b[4]+b[5])
 reach = max(b[1]-b[0], b[3]-b[2], b[5]-b[4])
 view.CameraFocalPoint = [cx, cy, cz]
-view.CameraPosition = [cx + 2.2*reach, cy - 1.2*reach, cz + 0.6*reach]
+view.CameraPosition = [cx + 2.1*reach, cy - 1.35*reach, cz + 0.75*reach]
 view.CameraViewUp = [0.0, 0.0, 1.0]
 ResetCamera()
-view.CameraPosition = [cx + 2.2*reach, cy - 1.2*reach, cz + 0.6*reach]
-
-scene = GetAnimationScene()
-scene.UpdateAnimationUsingDataTimeSteps()
+view.CameraFocalPoint = [cx, cy, cz]
+view.CameraPosition = [cx + 2.1*reach, cy - 1.35*reach, cz + 0.75*reach]
+_try("clip range", lambda: view.ResetCameraClippingRange())
+scene.AnimationTime = times[0]
 Render()
 
 STATE = os.path.join(HERE, {state_rel!r})
@@ -893,9 +943,8 @@ def write_particle_scene_script(atoms_pvd: str, out_path: str,
         withgrid=(", plasma volume behind" if grid_pvd else ""),
         resolution=_fmt_list(p["resolution"]),
         radius=float(point_size),
-        style_preset=style["preset"],
+        style_dict=style,
         style_title=style["title"],
-        log_flag=1 if style["log"] else 0,
         title_font=p["title_font"],
         font=p["font"],
         legend_len=p["legend_len"],

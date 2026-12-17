@@ -601,10 +601,11 @@ def test_composite_uses_oblique_camera_and_thermal_presets(tmp_path):
     overlap the handover card with the bottom amber notice."""
     txt = _composite_script(tmp_path)
     assert "ApplyPreset" in txt
-    assert "Plasma (matplotlib)" in txt
+    assert "Black-Body Radiation" in txt
     assert "Inferno (matplotlib)" in txt
+    assert "BelowRangeColor" in txt
     assert "CameraFocalPoint = [cx, cy, cz]" in txt
-    assert "cx + 1.6 * reach" in txt
+    assert "cx + 1.9 * reach" in txt
     assert "a change of model, not a zoom\\n \\n " in txt
 
 
