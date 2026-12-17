@@ -265,6 +265,15 @@ if MISSING:
     for m in MISSING:
         print("  %s" % m)
 
+def _try(label, fn):
+    try:
+        fn()
+        return True
+    except Exception as exc:
+        print("  %s: not applied (%s)" % (label, type(exc).__name__))
+        return False
+
+
 view = GetActiveViewOrCreate("RenderView")
 view.ViewSize = {resolution}
 view.UseColorPaletteForBackground = 0
@@ -273,15 +282,6 @@ _try("gradient background", lambda: (
     setattr(view, "BackgroundColorMode", "Gradient"),
     setattr(view, "Background2", [0.01, 0.01, 0.02])))
 view.OrientationAxesVisibility = 0
-
-
-def _try(label, fn):
-    try:
-        fn()
-        return True
-    except Exception as exc:
-        print("  %s: not applied (%s)" % (label, type(exc).__name__))
-        return False
 
 
 # ---------------------------------------------------------------------------

@@ -607,6 +607,7 @@ def test_composite_uses_oblique_camera_and_thermal_presets(tmp_path):
     assert "CameraFocalPoint = [cx, cy, cz]" in txt
     assert "cx + 1.9 * reach" in txt
     assert "a change of model, not a zoom\\n \\n " in txt
+    assert txt.index("def _try(") < txt.index("_try(")
 
 
 # ===========================================================================
