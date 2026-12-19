@@ -27,7 +27,7 @@ import numpy as np
 
 from _plotting import figures_dir, get_pyplot
 
-from hvi_emp import KAPTON, OLIVINE, run_scenario
+from hvi_emp import OLIVINE, run_scenario
 from hvi_emp.coupling import UPSET_THRESHOLDS
 
 

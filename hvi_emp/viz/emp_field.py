@@ -165,8 +165,8 @@ def wavefront_series(scenario, directory: str, n_frames: int = 48,
         print(f"  spectral peak {f_peak/1e6:.0f} MHz, lambda {lam*100:.1f} cm")
         print(f"  box +/-{r_max*100:.1f} cm, blanked inside {r_min*100:.1f} cm")
         print(f"  peak |E| in box {peak:.3e} V/m")
-        print(f"  NOTE: amplitude carries the 184x bracket "
-              f"(docs/EMP_UNCERTAINTY.md)")
+        print("  NOTE: amplitude carries the 184x bracket "
+              "(docs/EMP_UNCERTAINTY.md)")
     return {"pvd": pvd, "files": files, "times": times.tolist(),
             "r_max": r_max, "r_min": r_min, "lambda": lam,
             "f_peak": f_peak, "peak_field": peak}

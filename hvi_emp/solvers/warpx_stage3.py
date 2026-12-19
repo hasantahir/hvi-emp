@@ -76,11 +76,11 @@ if __name__ == "__main__" and (__package__ is None or __package__ == ""):
 
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import numpy as np
 
-from ..constants import C_LIGHT, E_CHARGE, EPS_0, EV, M_ELECTRON
+from ..constants import C_LIGHT, EV, M_ELECTRON
 from ..expansion import ExpansionResult
 from ..ionization import debye_length, plasma_frequency
 

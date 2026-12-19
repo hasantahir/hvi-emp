@@ -11,7 +11,6 @@ import stat
 import sys
 from pathlib import Path
 
-import pytest
 
 # Load scripts/test_m2c.py by PATH, under a name of its own.
 #

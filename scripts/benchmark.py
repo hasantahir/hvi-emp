@@ -61,7 +61,7 @@ def bench_core() -> None:
     rng = np.random.default_rng(0)
     n24 = 10 ** rng.uniform(20, 28, 24)
     t, _ = _t(lambda: [tab.Zbar(n24, 1.2e4) for _ in range(2000)])
-    print(f"\nTable lookup (the 2T inner loop, 24 shells)")
+    print("\nTable lookup (the 2T inner loop, 24 shells)")
     print(f"  per call          {t / 2000 * 1e6:8.2f} us")
 
     big = 10 ** rng.uniform(20, 28, 2_000_000)

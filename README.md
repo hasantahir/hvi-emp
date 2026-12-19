@@ -221,6 +221,8 @@ python -m pytest tests/ -q          # full test suite (+1 CUDA test, skipped wit
 python scripts/physics_audit.py     # 575 invariant checks across parameter space (0 warnings)
 python scripts/benchmark.py         # where the time goes on this machine
 python -m hvi_emp validate          # 36 comparisons with published data (34/36 pass, 2 known_open)
+python -m hvi_emp validate --csv v.csv  # same, as a table with DOIs for every source
+python paper/make_figures.py        # every paper figure + its CSV data + a checksummed manifest
 python -m hvi_emp doctor            # what this machine can run + self-test
 python -m hvi_emp.run --print-config  # resolve and validate a config, run nothing
 snakemake -n                        # inspect the workflow DAG
@@ -355,6 +357,12 @@ much earlier that starts than bulk vaporisation would suggest.
 None of this is a debris-environment model — it takes the impact as given.
 For flux, use MASTER or ORDEM.
 
+## Citing hvi-emp
+
+Use GitHub's "Cite this repository" button, which reads
+[`CITATION.cff`](CITATION.cff). Each tagged release will be archived on Zenodo
+with its own DOI.
+
 ## Citation of underlying work
 
 This framework implements and connects models from, principally: Close *et al.*
@@ -366,4 +374,5 @@ Fletcher (NRL 2021), Crawford (2015), Crawford & Schultz (1993, 1999), Melosh
 Fusion **62**, 026034 (2022). The M2C bridge targets Zhao, Ma, Islam,
 Narkhede & Wang, Comput. Phys. Commun. (2026), and the chamber-gas ionisation
 it exposes is from Islam *et al.* (2023). Full reference list in
-[`docs/THEORY.md`](docs/THEORY.md) §8.
+[`docs/THEORY.md`](docs/THEORY.md) §8; the sources behind every validation
+number, with DOIs, are in [`hvi_emp/references.py`](hvi_emp/references.py).

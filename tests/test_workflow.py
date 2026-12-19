@@ -32,11 +32,9 @@ from hvi_emp.cluster import (ClusterSpec, LocalScheduler,         # noqa: E402
 from hvi_emp.config import (CONF_DIR, apply_overrides,            # noqa: E402
                             compose_config, config_to_yaml, load_config,
                             to_run_spec)
-from hvi_emp.materials import (load_material_file,                # noqa: E402
-                               load_material_library)
+from hvi_emp.materials import (load_material_library)
 from hvi_emp.schema import (ConfigError, MATERIAL_BOUNDS,         # noqa: E402
-                            SweepSpec, USING_PYDANTIC,
-                            _check_material_fields, require_number,
+                            SweepSpec, _check_material_fields, require_number,
                             validate_material, validate_run,
                             validate_scenario)
 

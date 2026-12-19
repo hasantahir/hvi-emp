@@ -43,9 +43,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from hvi_emp import get_material, run_scenario
-from hvi_emp.solvers.m2c_stage1 import (M2CConfig, check_grammar, find_m2c,
-                                        read_ionization_probes,
+from hvi_emp import run_scenario
+from hvi_emp.solvers.m2c_stage1 import (M2CConfig, check_grammar, read_ionization_probes,
                                         write_problem_directory)
 
 #: Deliberately small. These are machinery checks; the physics is tier 3.
@@ -182,8 +181,8 @@ def tier05_saha(saha_root: str):
         return None
     ok(f"found {exe}")
     print(f"  reference case: {deck.relative_to(root)}")
-    print(f"  (He 0.3 : Ne 0.1 : Ar 0.6 at 5 eV; reference Zaghloul, "
-          f"paper Fig. 11)")
+    print("  (He 0.3 : Ne 0.1 : Ar 0.6 at 5 eV; reference Zaghloul, "
+          "paper Fig. 11)")
     return _run_deck(deck.parent, deck.name, str(exe), 1, 5.0,
                      label="He/Ne/Ar verification", launcher="mpirun")
 
@@ -207,8 +206,8 @@ def tier1_shipped(source_root: str, exe: str, cores: int,
         return None
 
     print(f"  deck: {deck}")
-    print(f"  This is M2C's code and M2C's input -- nothing of ours is")
-    print(f"  involved, so a failure here is a build problem.")
+    print("  This is M2C's code and M2C's input -- nothing of ours is")
+    print("  involved, so a failure here is a build problem.")
     return _run_deck(deck.parent, deck.name, exe, cores, minutes,
                      label="shipped test", launcher=launcher)
 
@@ -282,18 +281,18 @@ def find_launcher(exe: str) -> tuple:
                 cand = up / "bin" / name
                 if cand.is_file() and os.access(cand, os.X_OK):
                     advice.append(
-                        f"not on PATH, but the MPI this binary is linked "
-                        f"against has one:")
+                        "not on PATH, but the MPI this binary is linked "
+                        "against has one:")
                     advice.append(f"    {cand}")
-                    advice.append(f"  add it for this shell with:")
+                    advice.append("  add it for this shell with:")
                     advice.append(f"    export PATH={up / 'bin'}:$PATH")
                     return str(cand), advice
 
     advice.append("no MPI launcher found on PATH or beside the linked MPI")
     if libpath:
         advice.append(f"  the binary resolves {soname} to {libpath},")
-        advice.append(f"  so an MPI IS installed -- its bin/ is just not on "
-                      f"PATH")
+        advice.append("  so an MPI IS installed -- its bin/ is just not on "
+                      "PATH")
     advice.append("  If M2C was built inside a conda/mamba environment, "
                   "activate it:")
     advice.append("    micromamba activate <env>   # or: conda activate <env>")
@@ -342,8 +341,8 @@ def tier2_smoke(cfg, outdir, exe, cores, minutes, launcher="mpirun") -> bool:
     est = cfg.estimate_resources(cores)
     print(f"  {est['cells']:.2e} cells, ~{est['n_steps']:.0f} steps, "
           f"est {est['wall_hours_estimate']*60:.1f} min on {cores} cores")
-    print(f"  (estimate assumes a uniform fine mesh and so OVER-counts a "
-          f"graded one)")
+    print("  (estimate assumes a uniform fine mesh and so OVER-counts a "
+          "graded one)")
     if "atomic_files" in info:
         print(f"  wrote {len(info['atomic_files'])} atomic-data files")
 
@@ -361,7 +360,7 @@ def tier2_smoke(cfg, outdir, exe, cores, minutes, launcher="mpirun") -> bool:
         print("      This tier checks that the deck STARTS and takes steps.")
         print("      At this scale it cannot finish, so a timeout here would")
         print("      say nothing about the bridge. Either:")
-        print(f"        python scripts/test_m2c.py --scale smoke")
+        print("        python scripts/test_m2c.py --scale smoke")
         print(f"        python scripts/test_m2c.py --scale full "
               f"--minutes {est_min * 1.2:.0f}   # and mean it")
         print("      The cost model itself has a known pending correction "

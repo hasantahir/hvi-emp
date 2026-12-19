@@ -6,7 +6,6 @@ plumes whose integrals are known by construction.
 """
 
 import json
-import os
 
 import numpy as np
 import pytest

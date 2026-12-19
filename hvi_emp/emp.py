@@ -71,7 +71,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .constants import (C_LIGHT, E_CHARGE, EPS_0, EV, K_B, M_ELECTRON, MU_0)
+from .constants import (C_LIGHT, E_CHARGE, EPS_0, EV, M_ELECTRON, MU_0)
 from .expansion import ExpansionResult
 from .ionization import debye_length, plasma_frequency
 from ._compat import trapezoid
@@ -209,7 +209,6 @@ def separation_from_shell(n_e: float, T_eV: float, area: float,
                                 0.0, 0.0, 0.0)
     lam = debye_length(n_e, T_eV)
     w_pe = plasma_frequency(n_e)
-    v_te = np.sqrt(T_eV * EV / M_ELECTRON)
 
     if closure == "debye":
         delta = separation_factor * lam

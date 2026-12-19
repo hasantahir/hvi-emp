@@ -19,8 +19,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from hvi_emp import run_scenario
-from hvi_emp.solvers.idefix_stage2 import (IdefixConfig, cmake_command,
-                                           write_problem_directory)
+from hvi_emp.solvers.idefix_stage2 import (IdefixConfig, write_problem_directory)
 from hvi_emp.solvers.picongpu_stage3 import (PIConGPUConfig, build_command,
                                              write_input_set)
 

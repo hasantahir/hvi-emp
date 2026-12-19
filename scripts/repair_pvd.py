@@ -30,7 +30,6 @@ would be wrong, so it is worth knowing which you have.
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import sys
 from pathlib import Path
@@ -151,8 +150,8 @@ def main(argv=None) -> int:
                 how = (f"scenario gave {len(times)} times for {n} frames "
                        f"-- wrong scenario, or the run was truncated")
             print(f"  {YLW}[warn]{RST} {rel}  {how}")
-            print(f"         falling back to uniform indices; geometry will "
-                  f"render, time labels will not be physical")
+            print("         falling back to uniform indices; geometry will "
+                  "render, time labels will not be physical")
             times = list(range(n))
             comment = (f"REBUILT by repair_pvd.py. Times are FRAME INDICES, "
                        f"not physical times: {how}. Geometry is correct; do "

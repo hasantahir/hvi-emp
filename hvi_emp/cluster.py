@@ -300,7 +300,7 @@ def write_job_script(run: RunSpec, path: str | Path,
             "",
             f"{python} -m hvi_emp.run \\",
             f"    --config-dir {os.environ.get('HVI_EMP_CONF', 'hvi_emp/conf')} \\",
-            f"    --sweep-index \"${{INDEX}}\" \\",
+            "    --sweep-index \"${INDEX}\" \\",
             f"    --output-dir {run.output_dir} \\",
             (f"    {ov}" if ov else "    "),
         ]

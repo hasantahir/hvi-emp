@@ -116,9 +116,7 @@ def test_doctor_todo_never_names_an_absent_tool_unhelpfully(monkeypatch):
     """
     import hvi_emp.doctor as D
 
-    todo = []
 
-    real_append = list.append
 
     # Capture the todo list by running the report and scraping its output
     # rather than reaching into internals, so the test tracks what the user

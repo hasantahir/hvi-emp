@@ -1,0 +1,41 @@
+"""paper/make_figures.py: data and manifest without matplotlib or solvers."""
+
+import importlib.util
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _module():
+    spec = importlib.util.spec_from_file_location(
+        "make_figures", ROOT / "paper" / "make_figures.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_data_and_manifest(tmp_path):
+    mod = _module()
+    m = mod.build(["closure_bracket", "pulse_spectrum"], tmp_path, plots=False)
+    on_disk = json.loads((tmp_path / "manifest.json").read_text())
+    assert on_disk["figures"].keys() == m["figures"].keys()
+    assert on_disk["versions"]["hvi_emp"]
+    for name, entry in on_disk["figures"].items():
+        assert entry["files"], name
+        for rel, sha in entry["files"].items():
+            p = tmp_path / rel
+            assert p.is_file()
+            assert mod._sha256(p) == sha
+    br = on_disk["figures"]["closure_bracket"]["params"]
+    # the free-space debye..fletcher bracket documented in EMP_UNCERTAINTY.md
+    assert 100 < br["bracket_916MHz_free_space"] < 300
+    assert (tmp_path / "data" / "pulse_spectrum_time.csv").is_file()
+    assert (tmp_path / "data" / "pulse_spectrum_spectrum.csv").is_file()
+
+
+def test_every_figure_is_listed():
+    mod = _module()
+    assert set(mod.FIGURES) == {"validation", "charge_yield_vs_velocity",
+                                "closure_bracket", "pulse_spectrum",
+                                "sensitivity"}

@@ -532,7 +532,6 @@ class TestPlumeDeparture:
 
     def test_the_plume_is_still_in_the_box_at_the_last_frame(self, scenario):
         """The whole point: no frame should be empty."""
-        import numpy as np
         res = write_scene(scenario, "/tmp/_dep2", scene="impact", n_frames=6,
                           shape=(20, 20, 20), verbose=False)
         vol = res["volume"]

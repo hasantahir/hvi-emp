@@ -1649,7 +1649,6 @@ def test_stage4_charging_ram_breakdown_and_no_phantom_esd(expansion):
     """Breakdown preserves Q = C*V, distant pre-charged dielectrics do not
     falsely trigger impact ESD, ram+Zbar floating potential solves J_net=0
     exactly, and thermal_current_density retards repelled ions symmetrically."""
-    from hvi_emp.constants import E_CHARGE
     from hvi_emp.coupling import (_surface_currents, anomaly_assessment,
                                   couple_to_structure, floating_potential,
                                   simulate_charging, thermal_current_density)

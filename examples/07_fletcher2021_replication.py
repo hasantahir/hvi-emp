@@ -37,8 +37,7 @@ from _plotting import figures_dir, get_pyplot
 from hvi_emp import Projectile, get_material, run_scenario, simulate_impact
 from hvi_emp.solvers.m2c_stage1 import M2CConfig, write_problem_directory
 from hvi_emp.solvers.isale_stage1 import (FLETCHER_T_DENSITY,
-                                          FLETCHER_VELOCITIES,
-                                          FLETCHER_T_PRESSURE)
+                                          FLETCHER_VELOCITIES)
 from hvi_emp.solvers.openmhd_stage2 import write_fletcher_mhd_cases
 from hvi_emp.solvers.warpx_stage3 import (WarpXEMPConfig, write_picmi_script,
                                           write_warpx_inputs)

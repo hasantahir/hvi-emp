@@ -26,7 +26,6 @@ reconstructed, and is the one to read the caveats on -- see
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 from pathlib import Path
 

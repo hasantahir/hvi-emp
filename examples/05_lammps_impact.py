@@ -21,7 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 warnings.simplefilter("ignore")
 
-from hvi_emp.solvers import have_lammps, lammps_diagnostics
+from hvi_emp.solvers import lammps_diagnostics
 from hvi_emp.solvers.lammps_stage1 import (LammpsImpactConfig,
                                            compare_with_reduced_model,
                                            generate_input_deck, run_impact)

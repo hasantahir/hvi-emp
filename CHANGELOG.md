@@ -15,6 +15,31 @@ diffs, which no longer exist. From b14 onwards, use `git log`.
 
 ## Unreleased
 
+### Publication readiness
+
+- `CITATION.cff` (validated against the CFF 1.2.0 schema) and real author
+  metadata in `pyproject.toml`. ORCIDs and the Zenodo DOI are placeholders
+  until the first tagged release.
+- `hvi_emp/references.py`: a bibliographic registry. Every literature value
+  in `validation.py` now names its sources (`Check.refs`) and resolves to a
+  DOI where one exists; all 12 DOIs were checked against Crossref.
+  `tests/test_references.py` fails on an unreferenced literature check.
+- `python -m hvi_emp validate` now exits 0 when the only failures are
+  documented known-open items, so it can gate CI; `--strict` keeps the old
+  behaviour, `--csv` writes the table with DOIs.
+- `paper/make_figures.py`: one command regenerates every reduced-chain paper
+  figure, its CSV data, and a manifest of commit, versions and checksums.
+- CI: `lint` job (ruff, narrow baseline) and `validation` job (physics audit,
+  published-data validation, figure regeneration uploaded as an artifact).
+
+### Fixed
+
+- `scripts/run_full_chain.py`: the hydro stage's job line put
+  `${M2C_HOME:?...}` inside an f-string with single braces, so Python tried to
+  evaluate `M2C_HOME` and the stage raised `NameError` whenever M2C was found
+  and `--submit` was given. Found by ruff (F821); regression test added.
+- Unused imports and dead locals removed (no behaviour change).
+
 ### Composite render: black frames
 
 Reported from a real `pvbatch` run — text overlays drew, geometry did not.

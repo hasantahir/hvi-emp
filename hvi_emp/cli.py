@@ -195,7 +195,16 @@ def cmd_sweep(args) -> int:
 def cmd_validate(args) -> int:
     from .validation import run_all
     res = run_all(verbose=True)
-    return 0 if res["n_pass"] == res["n_total"] else 1
+    if getattr(args, "csv", None):
+        from .validation import write_csv
+        write_csv(res, args.csv)
+        print(f"wrote {args.csv}")
+    # A documented known-open discrepancy is reported but is not a failure;
+    # only an undocumented one (a regression) is. --strict restores the old
+    # behaviour of failing on anything outside tolerance.
+    if getattr(args, "strict", False):
+        return 0 if res["n_pass"] == res["n_total"] else 1
+    return 0 if res["ok"] else 1
 
 
 def cmd_lammps(args) -> int:
@@ -340,6 +349,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_sweep)
 
     v = sub.add_parser("validate", help="run the published-data comparisons")
+    v.add_argument("--csv", default=None,
+                   help="also write the table (with DOIs) to this CSV file")
+    v.add_argument("--strict", action="store_true",
+                   help="fail on documented known-open discrepancies too")
     v.set_defaults(func=cmd_validate)
 
     lm = sub.add_parser("lammps",
