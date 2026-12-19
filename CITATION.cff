@@ -1,0 +1,35 @@
+# Citation metadata for hvi-emp. GitHub shows a "Cite this repository" button
+# from this file, and Zenodo uses it for the archived record of each release.
+#
+# TODO before the first tagged release:
+#   * add each author's ORCID as   orcid: "https://orcid.org/0000-0000-0000-0000"
+#   * add any co-authors (same fields as below)
+#   * after Zenodo mints the DOI for the release, add
+#       doi: 10.5281/zenodo.XXXXXXX
+#     and, once the paper is out, a `preferred-citation:` block pointing at it.
+cff-version: 1.2.0
+message: >-
+  If you use hvi-emp in your work, please cite it using the metadata below.
+type: software
+title: "hvi-emp: hypervelocity impact plasma and electromagnetic pulse simulation framework"
+abstract: >-
+  An open-source reduced-order chain from hypervelocity impact to radiated
+  electromagnetic pulse and spacecraft coupling (shock and equation of state,
+  non-ideal Saha ionisation, plume expansion, charge-separation radiation),
+  with bridges to production solvers (M2C, LAMMPS, Idefix/OpenMHD,
+  PIConGPU/WarpX) and a validation suite against published measurements.
+authors:
+  - given-names: Hasan
+    family-names: Abbas
+    affiliation: University of Glasgow
+version: 1.0.0
+license: MIT
+repository-code: "https://github.com/hasantahir/hvi-emp"
+keywords:
+  - hypervelocity impact
+  - space debris
+  - micrometeoroid
+  - plasma
+  - electromagnetic pulse
+  - spacecraft charging
+  - shock physics

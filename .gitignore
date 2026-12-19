@@ -93,3 +93,7 @@ solution_*
 *.swp
 .idea/
 .vscode/
+
+# --- paper figure output (regenerate with paper/make_figures.py; archive the
+#     tagged release's output with Zenodo rather than committing every run) ---
+paper/output/

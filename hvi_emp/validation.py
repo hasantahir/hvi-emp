@@ -28,13 +28,13 @@ from dataclasses import dataclass
 import numpy as np
 
 from .eos import cohesive_energy_vinet, phase_thresholds
-from .emp import emission_at_frequency
-from .expansion import (simulate_expansion, stopping_distance,
+from .expansion import (stopping_distance,
                         torr_to_number_density)
 from .impact import Projectile, empirical_charge_yield, simulate_impact
-from .materials import ALUMINIUM, COPPER, DOLOMITE, IRON, TUNGSTEN
+from .materials import ALUMINIUM, COPPER, IRON, TUNGSTEN
 from .propagation import dust_optical_depth
 from .pipeline import run_scenario
+from .references import REFERENCES
 
 
 @dataclass
@@ -53,6 +53,15 @@ class Check:
     #: count as a regression, because the alternative is to widen a tolerance
     #: until it passes, which destroys the value of the whole suite.
     known_open: str = ""
+    #: Keys into :data:`hvi_emp.references.REFERENCES` for every published
+    #: source behind ``reference``. Empty only for checks against a closed
+    #: form or an internal diagnostic, never for a literature value.
+    refs: tuple[str, ...] = ()
+
+    @property
+    def dois(self) -> list[str]:
+        """DOIs of the sources behind this check (books/reports omitted)."""
+        return [REFERENCES[k].doi for k in self.refs if REFERENCES[k].doi]
 
     @property
     def ratio(self) -> float:
@@ -94,13 +103,15 @@ def check_eos() -> list[Check]:
             cohesive_energy_vinet(mat), mat.E_sublimation, "J/kg", 2.5,
             "Vinet et al., JGR 92, 9319 (1987); CRC Handbook cohesive "
             "energies",
-            "no free parameters -- derived entirely from rho0, c0, s"))
+            "no free parameters -- derived entirely from rho0, c0, s",
+            refs=("vinet1987", "crc")))
         th = phase_thresholds(mat)
         ref = SHOCK_THRESHOLDS_GPa[mat.name]
         out.append(Check(
             f"{mat.name}: complete-melt shock pressure",
             th["P_melt"] / 1e9, ref["CM"], "GPa", 2.5,
-            "Ahrens & O'Keefe (1972); Melosh (1989) Table 5.2"))
+            "Ahrens & O'Keefe (1972); Melosh (1989) Table 5.2",
+            refs=("ahrens1972", "melosh1989", "pierazzo1997")))
         tol = 4.0 if mat.name == "W" else 2.5
         out.append(Check(
             f"{mat.name}: incipient-vaporisation shock pressure",
@@ -108,11 +119,13 @@ def check_eos() -> list[Check]:
             "Ahrens & O'Keefe (1972); Melosh (1989) Table 5.2",
             "tungsten reference values are poorly constrained; the linear "
             "Us-Up fit is also weakest for refractory metals"
-            if mat.name == "W" else ""))
+            if mat.name == "W" else "",
+            refs=("ahrens1972", "melosh1989", "pierazzo1997")))
         out.append(Check(
             f"{mat.name}: complete-vaporisation shock pressure",
             th["P_vap"] / 1e9, ref["CV"], "GPa", 2.5,
-            "Ahrens & O'Keefe (1972); Melosh (1989) Table 5.2"))
+            "Ahrens & O'Keefe (1972); Melosh (1989) Table 5.2",
+            refs=("ahrens1972", "melosh1989", "pierazzo1997")))
     return out
 
 
@@ -129,18 +142,21 @@ def check_plasma_state() -> list[Check]:
         "plume electron temperature (W->Al, 40 km/s)",
         sc.impact.plasma.T_eV, 2.5, "eV", 3.0,
         "Fletcher & Close, Phys. Plasmas 24, 053102 (2017), Sec. III",
-        "quoted as ~2-2.5 eV for a 30 km/s class impact"))
+        "quoted as ~2-2.5 eV for a 30 km/s class impact",
+        refs=("fletcher_close2017",)))
     if sc.expansion is not None:
         out.append(Check(
             "asymptotic plume expansion speed",
             sc.expansion.v_z[-1] / 1e3, 30.0, "km/s", 2.0,
             "Fletcher & Close (2017): 'the plasma flow speed is on the order "
-            "of the original projectile speed'"))
+            "of the original projectile speed'",
+            refs=("fletcher_close2017",)))
         out.append(Check(
             "peak plume density, early expansion",
             sc.expansion.n_e[0], 1e27, "m^-3", 100.0,
             "Fletcher & Close (2017): 'peak density of ~1e27 m^-3 and a "
-            "length scale of ~10 um' in the very early stages"))
+            "length scale of ~10 um' in the very early stages",
+            refs=("fletcher_close2017",)))
     return out
 
 
@@ -183,7 +199,8 @@ the discrepancy without any fitted parameters:
 
 The default benchmark stays on linear + 1T for speed and backward compatibility
 and is left OPEN here without widening the tolerance.
-"""))
+""",
+            refs=("close2013", "mcbride1999")))
     lo = (v < 45e3) & (Q > 0)
     if lo.sum() >= 3:
         beta_lo = float(np.polyfit(np.log(v[lo]), np.log(Q[lo]), 1)[0])
@@ -202,7 +219,8 @@ and is left OPEN here without widening the tolerance.
             Q[i], empirical_charge_yield(1e-12, 50e3, "fe_on_al"), "C", 30.0,
             "Ratcliff et al., Adv. Space Res. 20, 1471 (1997) prefactor",
             "empirical prefactors scatter by ~1 order of magnitude between "
-            "experiments; only the order of magnitude is meaningful"))
+            "experiments; only the order of magnitude is meaningful",
+            refs=("ratcliff1997",)))
     return out
 
 
@@ -251,11 +269,13 @@ amplitude by ~2x), the uncalibrated free-space 1T geometric mean sits at
 ~1.7e-4 V/m (11x below Close 2013), while the bracket [8.8e-6, 3.2e-3] V/m
 still encloses the 1.9e-3 V/m measurement (and `ground_plane=True` doubles it
 for a conducting target panel). Left OPEN without widening the tolerance.
-"""))
+""",
+            refs=("close2013", "fletcher_close2017")))
         out.append(Check(
             "measurement lies inside the closure bracket (1 = yes)",
             1.0 if lo <= ref <= hi else 0.0, 1.0, "-", 1.0,
-            "Close et al. (2013) vs the two closures of this framework"))
+            "Close et al. (2013) vs the two closures of this framework",
+            refs=("close2013",)))
     return out
 
 
@@ -277,7 +297,8 @@ def check_thresholds() -> list[Check]:
         v_thresh / 1e3, 17.5, "km/s", 2.0,
         "Close et al. (2013): no RF below 15-20 km/s; Fletcher (2021): "
         "'a threshold velocity that lies between 10 km/s and 20 km/s at "
-        "which the projectile is entirely vaporized'"))
+        "which the projectile is entirely vaporized'",
+        refs=("close2013", "fletcher2021")))
     return out
 
 
@@ -313,7 +334,8 @@ def check_jetting() -> list[Check]:
         "Jean & Rollins, AIAA J. 8, 1742 (1970), Table 1",
         "reference is the mean experimental error they quote; the model has "
         "no free parameters -- tan(alpha_c) = v / U_s with U_s from the "
-        "framework's own impedance match"))
+        "framework's own impedance match",
+        refs=("jean_rollins1970",)))
 
     # Table 2 -- steady jet speed ratio against collision angle, Cu-Al cones.
     # (angle deg, measured Vj/V1)
@@ -324,7 +346,8 @@ def check_jetting() -> list[Check]:
         "cone jet speed ratio, Cu-Al, 10-40 deg (model/measured)",
         float(np.mean(ratios)), 1.0, "-", 1.3,
         "Jean & Rollins (1970), Table 2",
-        "v_jet = v * cot(alpha/2), a closed form with nothing fitted"))
+        "v_jet = v * cot(alpha/2), a closed form with nothing fitted",
+        refs=("jean_rollins1970",)))
 
     # Table 3 -- Al sphere on Al: luminous ring and fast jet.
     # (impact km/s, luminous ring km/s, fast jet km/s)
@@ -341,14 +364,16 @@ def check_jetting() -> list[Check]:
         "Jean & Rollins (1970), Table 3, 6 shots at 3.9-6.1 km/s",
         "the model should sit ~18% HIGH: Jean & Rollins explain that the "
         "fastest jet material is too sparse to photograph, so the measured "
-        "ring is a lower bound on the theoretical maximum"))
+        "ring is a lower bound on the theoretical maximum",
+        refs=("jean_rollins1970",)))
     out.append(Check(
         "fast-jet factor recovered from the same six shots",
         float(np.mean(fast_ratio)), FAST_JET_FACTOR, "-", 1.05,
         "Jean & Rollins (1970), Table 3",
         "circular by construction -- FAST_JET_FACTOR is defined as this "
         "mean. It is here as a regression guard on the steady-jet formula "
-        "underneath it, not as evidence"))
+        "underneath it, not as evidence",
+        refs=("jean_rollins1970",)))
 
     # The reason the module exists: jetted material is shocked as though the
     # impact were several times faster than it is.
@@ -359,7 +384,8 @@ def check_jetting() -> list[Check]:
         "Jean & Rollins (1970): 30.6-37.6 km/s jets from 3.9-6.1 km/s "
         "impacts, and Cu jets 'as high as 50 km/sec'",
         "this is why they saw ionised material far below the bulk "
-        "vaporisation threshold; mass in the jet is NOT predicted"))
+        "vaporisation threshold; mass in the jet is NOT predicted",
+        refs=("jean_rollins1970",)))
     return out
 
 
@@ -380,7 +406,8 @@ def check_chamber_conditions() -> list[Check]:
         "plume -- comparable to the chamber scale, so the expansion is "
         "collisionless over the region that matters but not by a huge "
         "margin; the snowplough estimate scales as n_plume^(1/3) R0 and is "
-        "therefore sensitive to the assumed seed"))
+        "therefore sensitive to the assumed seed",
+        refs=("close2013",)))
     out.append(Check(
         "Bianchi chamber (1 Torr): plume arrested within 1 cm (1 = yes)",
         1.0 if d_bianchi < 0.01 else 0.0, 1.0, "-", 1.0,
@@ -388,7 +415,8 @@ def check_chamber_conditions() -> list[Check]:
         f"model gives {d_bianchi*1e3:.2f} mm -- the plume is collisionally "
         "arrested, so their ~300 kHz emission cannot be the coherent "
         "plasma-oscillation mechanism, consistent with their own argument "
-        "that the plasma scale is too small for a dipole at that frequency"))
+        "that the plasma scale is too small for a dipole at that frequency",
+        refs=("bianchi1984",)))
     out.append(Check(
         "ordering: 1e-6 Torr stopping distance >> 1 Torr (ratio)",
         d_close / max(d_bianchi, 1e-30), 100.0, "-", 3.0,
@@ -408,14 +436,16 @@ def check_dust_transparency() -> list[Check]:
         1.0 if vis["optical_depth"] > 1.0 else 0.0, 1.0, "-", 1.0,
         "Tishkovets, Petrova & Mishchenko, JQSRT 112, 2095 (2011)",
         f"tau = {vis['optical_depth']:.2f} at 550 nm -- this is the visible "
-        "impact flash"))
+        "impact flash",
+        refs=("tishkovets2011",)))
     out.append(Check(
         "ejecta cloud transparent at 916 MHz (tau < 1e-3, 1 = yes)",
         1.0 if rf["optical_depth"] < 1e-3 else 0.0, 1.0, "-", 1.0,
         "Rayleigh limit, Bohren & Huffman (1983) Ch. 5",
         f"tau = {rf['optical_depth']:.2e}, size parameter "
         f"x = {rf['size_parameter']:.2e}; any RF attenuation therefore comes "
-        "from the plasma, not the dust"))
+        "from the plasma, not the dust",
+        refs=("bohren_huffman1983",)))
     out.append(Check(
         "visible/RF opacity contrast spans > 6 decades (log10 ratio)",
         float(np.log10(vis["optical_depth"] / max(rf["optical_depth"], 1e-300))),
@@ -502,11 +532,47 @@ def run_all(verbose: bool = True) -> dict:
             "ok": len(regressions) == 0}
 
 
+def status(c: Check) -> str:
+    """``"pass"``, ``"open"`` (documented known discrepancy) or ``"fail"``."""
+    if c.passed:
+        return "pass"
+    return "open" if c.known_open else "fail"
+
+
+def to_rows(summary: dict) -> list[dict]:
+    """Flatten a :func:`run_all` summary into one dict per check.
+
+    The columns are what a paper's validation table needs: the number, the
+    reference value, the ratio, the tolerance, the outcome and the DOIs.
+    """
+    rows = []
+    for group, cs in summary["results"].items():
+        for c in cs:
+            rows.append({
+                "group": group, "check": c.name, "model": c.model,
+                "reference": c.reference, "unit": c.unit,
+                "ratio": c.ratio, "tolerance": c.tolerance,
+                "status": status(c), "source": c.source,
+                "refs": ";".join(c.refs), "doi": ";".join(c.dois),
+            })
+    return rows
+
+
+def write_csv(summary: dict, path) -> None:
+    """Write :func:`to_rows` to ``path`` as CSV (stdlib only)."""
+    import csv
+    rows = to_rows(summary)
+    with open(path, "w", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(rows[0]) if rows else ["check"])
+        w.writeheader()
+        w.writerows(rows)
+
+
 if __name__ == "__main__":       # pragma: no cover
     run_all()
 
 
-__all__ = ["Check", "run_all", "check_eos", "check_plasma_state",
+__all__ = ["Check", "run_all", "status", "to_rows", "write_csv", "check_eos", "check_plasma_state",
            "check_charge_yield", "check_emp_amplitude", "check_thresholds",
            "check_chamber_conditions", "check_dust_transparency",
            "check_jetting",
