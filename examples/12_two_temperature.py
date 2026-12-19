@@ -105,7 +105,7 @@ def main() -> int:
     print(f"   at formation (Stage 1)   {beta(q_form):6.3f}")
     print(f"   frozen, 1-temperature    {beta(q_1t):6.3f}   <- default")
     print(f"   frozen, 2-temperature    {beta(q_2t):6.3f}")
-    print(f"   measured (Close 2013)     3.48")
+    print("   measured (Close 2013)     3.48")
     print("\n   Note the sign flip: 1T freeze-out ADDS ~2.0 to beta, 2T\n"
           "   freeze-out SUBTRACTS ~1.0. The residual 4% gap is inside the\n"
           "   framework's other uncertainties, and the comparison is still\n"

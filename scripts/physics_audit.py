@@ -20,8 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(
 warnings.simplefilter("ignore")
 
 from hvi_emp import get_material, run_scenario
-from hvi_emp.constants import (AMU, C_LIGHT, E_CHARGE, EV, K_B, K_PER_EV,
-                               M_ELECTRON)
+from hvi_emp.constants import (C_LIGHT, E_CHARGE, EV, K_B, K_PER_EV)
 from hvi_emp import eos as E
 from hvi_emp import ionization as I
 from hvi_emp.impact import Projectile, simulate_impact

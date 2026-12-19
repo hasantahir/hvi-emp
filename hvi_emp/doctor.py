@@ -17,7 +17,6 @@ import subprocess
 import sys
 import time
 
-import numpy as np
 
 OK, WARN, BAD, INFO = "  OK  ", " WARN ", " MISS ", " ---- "
 

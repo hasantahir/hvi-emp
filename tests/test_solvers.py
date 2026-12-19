@@ -18,7 +18,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from hvi_emp import run_scenario
-from hvi_emp.constants import AMU, EV
 from hvi_emp.solvers import availability, have_lammps
 from hvi_emp.solvers.lammps_stage1 import (LammpsImpactConfig, MD_LIBRARY,
                                            generate_input_deck)

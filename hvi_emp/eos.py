@@ -698,10 +698,6 @@ class TillotsonEOS:
             V_end = float(sol.t[-1])
             E_end = float(max(sol.y[0, -1], 0.0))
             vaporised = True
-
-        # Cold energy along the condensed branch (integral of -P_c(1/V, 0) dV)
-        # is zero at V0; subtract cold compression energy at V_H for diagnostics.
-        eta_H = self.p.rho0 / st["rho"]  # V_H / V0
         return {
             "E_thermal_shock": E_H,
             "E_residual": E_end,

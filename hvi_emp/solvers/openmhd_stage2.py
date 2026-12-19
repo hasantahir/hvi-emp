@@ -446,7 +446,6 @@ def fletcher_mhd_config(case: str, exp=None, **overrides) -> "OpenMHDConfig":
 
 def write_fletcher_mhd_cases(directory: str, exp=None) -> dict:
     """Write both of Fletcher's MHD problems as OpenMHD run directories."""
-    import os
 
     os.makedirs(directory, exist_ok=True)
     out = {}
@@ -455,7 +454,7 @@ def write_fletcher_mhd_cases(directory: str, exp=None) -> dict:
         sub = os.path.join(directory, case)
         os.makedirs(sub, exist_ok=True)
         write_model_f90(cfg, os.path.join(sub, "model.f90"))
-        notes = write_run_notes(cfg, os.path.join(sub, "RUN.md"))
+        write_run_notes(cfg, os.path.join(sub, "RUN.md"))
         with open(os.path.join(sub, "CASE.md"), "w") as fh:
             fh.write(f"# {case}\n\n{spec['description']}\n\n"
                      f"**What to look for:** {spec['observable']}\n\n"

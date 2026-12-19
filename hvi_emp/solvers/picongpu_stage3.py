@@ -56,7 +56,7 @@ if __name__ == "__main__" and __package__ is None:      # pragma: no cover
         "or import what you need:\n\n"
         "    from hvi_emp.solvers.picongpu_stage3 import PIConGPUConfig\n")
 
-from ..constants import AMU, C_LIGHT, E_CHARGE, K_PER_EV, M_ELECTRON
+from ..constants import AMU, C_LIGHT, E_CHARGE, M_ELECTRON
 from ..expansion import ExpansionResult
 from ..ionization import debye_length, plasma_frequency
 

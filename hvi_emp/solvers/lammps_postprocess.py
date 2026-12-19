@@ -48,7 +48,7 @@ if __name__ == "__main__" and __package__ is None:      # pragma: no cover
         "Run it as a module from the project root:\n\n"
         "    python -m hvi_emp.solvers.lammps_postprocess\n")
 
-from ..constants import AMU, EV, K_B, K_PER_EV
+from ..constants import K_B, K_PER_EV
 from ..ionization import IonisationTable, get_table
 from ..materials import get_material
 from ..viz.vti import write_pvd, write_vti, write_vtp

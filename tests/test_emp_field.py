@@ -93,9 +93,6 @@ def test_near_field_is_blanked_not_drawn(sc, tmp_path):
     assert res["r_min"] > 0
     assert res["r_min"] == pytest.approx(res["lambda"], rel=1e-9)
 
-    import xml.etree.ElementTree as ET
-    root = ET.parse(res["pvd"]).getroot()
-    comment = "".join(root.itertext()) + str(ET.tostring(root))
     # the .pvd must carry the reason, not just the geometry
     raw = Path(res["pvd"]).read_text()
     assert "far-field form does not hold" in raw

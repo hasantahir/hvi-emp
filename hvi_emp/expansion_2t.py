@@ -74,7 +74,7 @@ from .impact import ImpactResult
 from .ionization import (alpha_radiative, alpha_three_body,
                          collision_frequency_ei, collision_frequency_en,
                          coupling_parameter, debye_length, get_table,
-                         plasma_frequency, recombination_time)
+                         plasma_frequency)
 from .radiation import bremsstrahlung, escape_factor, optical_depth
 
 #: Mean charge below which the electron energy equation is no longer
@@ -201,7 +201,6 @@ def simulate_expansion_2t(impact: ImpactResult,
             T0 = float(brentq(lambda T_try: _u2t(T_try) - u_target,
                               T_lo, T_hi, rtol=1e-9, maxiter=200))
     Z0_sh = np.maximum(np.asarray(table.Zbar(n_j0, T0), dtype=float), 1e-12)
-    nsh = len(mass_f)
 
     def unpack(y):
         Rr = max(y[0], 1e-12)

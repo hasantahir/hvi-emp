@@ -764,3 +764,32 @@ def test_out_default_is_repo_relative_not_cwd_relative(tmp_path):
 
     assert len(seen) == 1, f"CWD changed the run directory: {seen}"
     assert str(root) in seen.pop()
+
+
+def test_hydro_submit_script_keeps_the_shell_variable(monkeypatch, tmp_path):
+    """The M2C job line must reach sbatch as ``${M2C_HOME:?...}``.
+
+    It sat in an f-string with single braces, so Python evaluated
+    ``{M2C_HOME:...}`` itself and the hydro stage raised NameError on the one
+    path that matters -- M2C installed, Slurm present, ``--submit`` given.
+    Found by ruff F821; nothing else exercised that branch.
+    """
+    import types
+
+    import hvi_emp.solvers.m2c_stage1 as m2c
+
+    mod = _chain_module()
+    monkeypatch.setattr(m2c, "find_m2c", lambda: "/opt/m2c/m2c")
+    monkeypatch.setattr(mod, "slurm_available", lambda: True)
+    monkeypatch.setattr(mod, "job_is_live", lambda _j: False, raising=False)
+    monkeypatch.setattr(mod, "submit_slurm", lambda script, dry_run=False: "1")
+
+    sc = mod.run_scenario("Fe", "Al", mass=1e-12, velocity=20e3, t_end=1e-6)
+    args = types.SimpleNamespace(submit=True, dry_run=True, force=False,
+                                 cores=4, angle=0.0)
+    mani = mod.Manifest(str(tmp_path / "manifest.json"))
+    res = mod.stage_hydro(str(tmp_path), sc, args, mani)
+    assert res.status == "submitted", res
+    script = (tmp_path / "hydro" / "hydro.sbatch").read_text()
+    assert "${M2C_HOME:?" in script
+    assert "mpirun -np 4" in script

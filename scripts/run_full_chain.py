@@ -246,7 +246,7 @@ def stage_hydro(run_dir, sc, args, mani) -> StageResult:
         deck_fn=deck, found_fn=find_m2c,
         run_body=lambda out, d: (f"cd {out}\n"
                                  f"mpirun -np {args.cores} "
-                                 f"${M2C_HOME:?set it to the directory holding the m2c binary}/m2c input.st"),
+                                 f"${{M2C_HOME:?set it to the directory holding the m2c binary}}/m2c input.st"),
         cores=args.cores, hours=48, mem_gb=128,
         # Files inside results/, not the directory itself. The deck writer
         # now creates results/ up front (M2C does not mkdir it and dies at
@@ -438,10 +438,10 @@ def main(argv=None) -> int:
                     and os.listdir(cand)):
                 siblings.append(os.path.abspath(cand))
         if siblings:
-            print(f"  this directory is EMPTY, but these have data:")
+            print("  this directory is EMPTY, but these have data:")
             for s_ in sorted(set(siblings)):
                 print(f"      {s_}")
-            print(f"  pass --out to use one of them")
+            print("  pass --out to use one of them")
     if not (args.run or args.submit or args.render):
         print("\nDRY: nothing will run. Add --run, --submit or --render.")
 

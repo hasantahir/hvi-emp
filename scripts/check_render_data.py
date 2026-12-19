@@ -18,9 +18,7 @@ under a second and tells you which of the two you are looking at.
 from __future__ import annotations
 
 import argparse
-import os
 import re
-import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 

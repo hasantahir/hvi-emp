@@ -70,11 +70,10 @@ if __name__ == "__main__" and (__package__ is None or __package__ == ""):
         "All of these must be run from the project root.\n")
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import numpy as np
 
-from ..constants import AMU, EV, K_B
 
 #: The six impact speeds of Fletcher (2021) Figs. 4 and 5 [m/s].
 FLETCHER_VELOCITIES = (12e3, 22e3, 32e3, 42e3, 52e3, 62e3)

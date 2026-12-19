@@ -121,11 +121,11 @@ def report(log, args) -> int:
     r = wave_speed_ratio(log)
     if r and r["ratio"] > 10:
         head("Implied wave speed")
-        print(f"  dt = CFL * dx / (|u| + c). Same mesh, same CFL, so dx")
-        print(f"  cancels and the speed ratio is just the dt ratio:")
+        print("  dt = CFL * dx / (|u| + c). Same mesh, same CFL, so dx")
+        print("  cancels and the speed ratio is just the dt ratio:")
         print(f"      (|u|+c) now / (|u|+c) early = {r['ratio']:.3e}")
         print()
-        print(f"  Whatever the early state really was, the final one is:")
+        print("  Whatever the early state really was, the final one is:")
         for v0, v1 in sorted(r["implied"].items()):
             mark = "  <-- superluminal" if v1 > C_LIGHT_M_S else ""
             print(f"      early {v0/1e3:6.0f} km/s  ->  final {v1:.3e} m/s "
@@ -146,9 +146,9 @@ def report(log, args) -> int:
         sp = implied_wave_speed(d, log["cfl"][-1], args.dx)
         print(f"  with dx = {args.dx:.3e} m:  |u| + c = {sp:.4e} m/s "
               f"({sp / C_LIGHT_M_S:.3g} c)")
-        print(f"  On a graded mesh the CFL condition uses the finest cell.")
-        print(f"  If you passed the nominal spacing, this is too high by the")
-        print(f"  grading factor -- prefer the ratio above, which needs no dx.")
+        print("  On a graded mesh the CFL condition uses the finest cell.")
+        print("  If you passed the nominal spacing, this is too high by the")
+        print("  grading factor -- prefer the ratio above, which needs no dx.")
 
     # ------------------------------------------------------------------
     head("Warnings")

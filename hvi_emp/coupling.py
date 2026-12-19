@@ -47,10 +47,9 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ._compat import trapezoid
-from .constants import (C_LIGHT, E_CHARGE, EPS_0, EV, K_B, M_ELECTRON, MU_0)
+from .constants import (C_LIGHT, E_CHARGE, EPS_0, EV, M_ELECTRON, MU_0)
 from .emp import EMPResult
 from .expansion import ExpansionResult
-from .materials import Material
 
 
 # ---------------------------------------------------------------------------

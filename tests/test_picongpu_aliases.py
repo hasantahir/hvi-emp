@@ -16,7 +16,6 @@ with.
 import os
 import textwrap
 
-import pytest
 
 from hvi_emp.solvers.picongpu_stage3 import (SHARED_ALIASES, PIConGPUConfig,
                                              find_picongpu, upstream_aliases,
