@@ -40,7 +40,6 @@ import os
 import shutil
 import signal
 import subprocess
-import sys
 import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -184,9 +183,9 @@ def probe_system(path: str | Path = ".") -> dict[str, Any]:
     """Snapshot CPU load, disk free space, and GPU status."""
     du = shutil.disk_usage(str(path))
     try:
-        load1, load5, load15 = os.getloadavg()
+        load1, load5, _ = os.getloadavg()
     except OSError:
-        load1 = load5 = load15 = 0.0
+        load1 = load5 = 0.0
     return {
         "cpu_physical": detect_physical_cpus(),
         "cpu_logical": os.cpu_count() or 1,

@@ -644,7 +644,7 @@ region          rwalls union 4 rwallx1 rwallx2 rwally1 rwally2
 group           gwalls region rwalls
 fix             fdamp gwalls viscous {cfg.damping_gamma}
 """
-    lines += f"""
+    lines += """
 # coordination cutoff: first-neighbour shell + 20%, so a perfect
 # lattice gives the full coordination number and damaged/ejected
 # atoms give less. That contrast is what draws the crater.
