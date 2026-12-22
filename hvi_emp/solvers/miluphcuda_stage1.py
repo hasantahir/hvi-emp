@@ -91,6 +91,7 @@ class MiluphCUDAConfig:
     n_outputs: int = 60
     artificial_alpha: float = 1.0
     artificial_beta: float = 2.0
+    rk_precision: float = 1.0e-4
     gpu_arch: str = "sm_120"
     notes: list = field(default_factory=list)
 
@@ -330,7 +331,7 @@ if [[ ! -x "$MILUPH" ]]; then
     echo "miluphcuda binary not found at $MILUPH (run scripts/install_miluphcuda.sh)" >&2
     exit 1
 fi
-"$MILUPH" -v -I rk2_adaptive -n {cfg.n_outputs} -t {dt_out:.6e} \\
+"$MILUPH" -v -I rk2_adaptive -Q {cfg.rk_precision:.2e} -n {cfg.n_outputs} -t {dt_out:.6e} \\
     -f impact.0000 -m material.cfg
 """
     run_sh.write_text(run_script)

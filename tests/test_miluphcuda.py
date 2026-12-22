@@ -76,6 +76,7 @@ def test_miluphcuda_write_problem_directory(tmp_path):
     arr = np.loadtxt(res["paths"]["impact.0000"])
     assert arr.shape == (res["particles"]["n_total"], 13)
     assert set(arr[:, 8].astype(int).tolist()) == {0, 1}
+    assert "-Q 1.00e-04" in Path(res["paths"]["run.sh"]).read_text()
 
 
 def test_miluphcuda_load_ascii(tmp_path):
