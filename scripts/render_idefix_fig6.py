@@ -54,7 +54,7 @@ def magnetic_flux_function(Bx: np.ndarray, By: np.ndarray,
 
 
 def render_snapshot(vtk_path: str, out_png: str, *, cfg, mat_name: str = "Al",
-                    table=None) -> None:
+                    table=None, ne_range: tuple[float, float] = (11.5, 17.0)) -> None:
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -84,6 +84,14 @@ def render_snapshot(vtk_path: str, out_png: str, *, cfg, mat_name: str = "Al",
     T_eV = T_K / (EV / K_B)
     n_e = np.maximum(Zbar * n_heavy, 1.0)
 
+    # Mask the tenuous MHD numerical ambient floor (rho <= 10 * rho_amb) when
+    # plotting temperature so the low-density ambient pressure floor does not
+    # saturate the plume temperature colorbar (matches Fletcher Fig. 6 black
+    # vacuum background).
+    plume_mask = rho_code > 10.0
+    T_plot = np.where(plume_mask, T_eV, 0.0)
+    ne_min_log, ne_max_log = ne_range
+
     psi = magnetic_flux_function(Bx, By, x, y)
 
     X, Y = np.meshgrid(x, y, indexing="ij")
@@ -98,16 +106,17 @@ def render_snapshot(vtk_path: str, out_png: str, *, cfg, mat_name: str = "Al",
     panels = [
         (np.log10(np.maximum(rho_code, 1e-2)), "cividis", 0.0, 5.5,
          r"$\log_{10}(\rho / \rho_{\mathrm{amb}})$", False),
-        (np.log10(n_e), "cividis", 14.0, 22.0,
+        (np.log10(n_e), "cividis", ne_min_log, ne_max_log,
          r"$\log_{10}(n_e\ [\mathrm{m}^{-3}])$ + $\mathbf{B}$ lines", True),
-        (T_eV, "inferno", 0.0, 6.0, "Temperature [eV]", False),
+        (T_plot, "inferno", 0.0, 6.0, "Plume Temperature [eV]", False),
     ]
     for ax, (field, cmap, vmin, vmax, label, draw_b) in zip(axes, panels):
         ax.set_facecolor("#000000")
         im = ax.pcolormesh(X, Y, field, shading="auto", cmap=cmap, vmin=vmin, vmax=vmax)
         if draw_b:
             levels = np.linspace(float(psi.min()), float(psi.max()), 28)
-            ax.contour(X, Y, psi, levels=levels, colors="white", linewidths=0.7, alpha=0.85)
+            ax.contour(X, Y, psi, levels=levels, colors="white",
+                       linestyles="solid", linewidths=0.75, alpha=0.88)
         ax.axhline(0.0, color="#c8c2b0", lw=2.0)
         ax.set_xlim(-8.0, 10.0)
         ax.set_ylim(0.0, 14.0)
@@ -132,6 +141,7 @@ def main(argv=None) -> int:
     ap.add_argument("run_dir", help="Idefix half-space run directory (contains vtk/)")
     ap.add_argument("--material", default="Al")
     ap.add_argument("--movie", action="store_true", help="Render all frames and assemble mp4")
+    ap.add_argument("--frame", type=int, default=None, help="Frame index for static snapshot (default: 1/3 through run)")
     ap.add_argument("--ffmpeg", default=None)
     args = ap.parse_args(argv)
 
@@ -162,7 +172,8 @@ def main(argv=None) -> int:
         ], env=env, check=True)
         print(f"Wrote {mp4} ({len(vtks)} frames)")
     else:
-        mid = vtks[len(vtks) // 2]
+        idx = args.frame if args.frame is not None else len(vtks) // 3
+        mid = vtks[max(0, min(idx, len(vtks) - 1))]
         out = str(run_dir / "idefix_fig6_draping.png")
         render_snapshot(mid, out, cfg=cfg, mat_name=args.material, table=table)
         print(f"Wrote {out} from {os.path.basename(mid)}")
