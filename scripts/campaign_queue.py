@@ -480,7 +480,7 @@ class QueueRunner:
             job.status = "failed"
             job.finished_at = _utc_now()
             job.finished_ts = now
-            if not job.last_reason:
+            if not job.last_reason or job.last_reason == "running":
                 job.last_reason = f"exit code {rc}"
             print(f"[{_utc_now()}] [FAIL] '{job.id}': {job.last_reason}", flush=True)
 
