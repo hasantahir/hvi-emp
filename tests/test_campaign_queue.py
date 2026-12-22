@@ -7,8 +7,6 @@ import sys
 import time
 from pathlib import Path
 
-import pytest
-
 _SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "campaign_queue.py"
 _SPEC = importlib.util.spec_from_file_location("campaign_queue", _SCRIPT)
 cq = importlib.util.module_from_spec(_SPEC)

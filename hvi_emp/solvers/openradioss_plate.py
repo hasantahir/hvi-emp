@@ -190,8 +190,6 @@ def _build_sph_geometry(cfg: OpenRadiossPlateConfig) -> dict:
 
 def _mat_law4_block(mat_id: int, mat: PlateMaterialJC) -> str:
     """Radioss /MAT/LAW4 (HYD_JCOOK) + /EOS/GRUNEISEN in kg-mm-ms."""
-    # Bulk modulus C1 = rho0 * c0^2 [GPa]
-    c1 = mat.rho0 * mat.c0 * mat.c0
     lines = [
         f"/MAT/LAW4/{mat_id}",
         f"{mat.name}",
