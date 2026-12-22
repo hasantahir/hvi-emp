@@ -76,11 +76,12 @@ def render_snapshot(vtk_path: str, out_png: str, *, cfg, mat_name: str = "Al",
     rho_si = np.maximum(rho_code * n["unit_density"], 1e-30)
     prs_si = np.maximum(prs_code * n["unit_pressure"], 1e-30)
     n_heavy = rho_si / mat.m_atom
-    # Single-fluid T estimate (eV) from ideal gas P = n_heavy k_B T (iterated once with Zbar)
-    T_eV = np.clip(prs_si / (np.maximum(n_heavy, 1.0) * EV), 1e-3, 100.0)
-    Zbar = table.zbar(n_heavy, T_eV)
-    T_eV = np.clip(prs_si / (np.maximum(n_heavy * (1.0 + Zbar), 1.0) * EV), 1e-3, 100.0)
-    Zbar = table.zbar(n_heavy, T_eV)
+    # Single-fluid T estimate [K] from ideal gas P = n_heavy k_B T (iterated once with Zbar)
+    T_K = np.clip(prs_si / (np.maximum(n_heavy, 1.0) * K_B), 300.0, 2.0e6)
+    Zbar = table.Zbar(n_heavy, T_K)
+    T_K = np.clip(prs_si / (np.maximum(n_heavy * (1.0 + Zbar), 1.0) * K_B), 300.0, 2.0e6)
+    Zbar = table.Zbar(n_heavy, T_K)
+    T_eV = T_K / (EV / K_B)
     n_e = np.maximum(Zbar * n_heavy, 1.0)
 
     psi = magnetic_flux_function(Bx, By, x, y)
