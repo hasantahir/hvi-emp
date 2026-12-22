@@ -112,14 +112,28 @@ run_scenario(
 | Module | Key Entrypoints |
 | :--- | :--- |
 | `hvi_emp.solvers` | `import_lammps()`, `lammps_diagnostics()`, `mpi_conflict()`, `find_m2c()` |
-| `hvi_emp.solvers.lammps_stage1` | `LammpsImpactConfig`, `config_for_scale(name)`, `generate_input_deck(cfg)`, `run_impact(cfg)`, `compare_with_reduced_model(res)` |
-| `hvi_emp.solvers.lammps_postprocess` | `convert_dump_to_vtk(dump_path, out_dir, ...)`, `analyse_frame(...)` |
+| `hvi_emp.solvers.lammps_stage1` | `LammpsImpactConfig`, `config_for_scale(name)`, `plate_perforation_config(...)`, `generate_input_deck(cfg)`, `run_impact(cfg)`, `compare_with_reduced_model(res)` |
+| `hvi_emp.solvers.lammps_postprocess` | `convert_dump(dump_path, out_dir, ...)`, `analyse_frame(...)` |
 | `hvi_emp.solvers.fragments` | `find_fragments(...)`, `size_distribution(...)`, `cutoff_sensitivity(...)` |
 | `hvi_emp.solvers.m2c_stage1` | `M2CConfig`, `write_problem_directory(cfg, out_dir, cores=...)`, `read_ionization_probes(path)`, `to_plume_state(probes, mat)` |
-| `hvi_emp.solvers.idefix_stage2` | `IdefixConfig.from_expansion(exp, ...)`, `write_problem_directory(cfg, out_dir, ...)`, `read_idefix_vtk(path)` |
+| `hvi_emp.solvers.miluphcuda_stage1` *(branch `sph`)* | `MiluphCUDAConfig`, `write_material_cfg(cfg)`, `generate_initial_particles(cfg)`, `write_problem_directory(cfg, out_dir)`, `load_miluphcuda_ascii(path, dim=2)`, `postprocess_sph_frame(...)` |
+| `hvi_emp.solvers.openradioss_plate` | `PlateMaterialJC`, `JC_MATERIALS`, `OpenRadiossPlateConfig`, `write_plate_deck(cfg, out_dir)`, `run_opencourant_plate(out_dir, ...)`, `write_opencourant_scene_script(...)` |
+| `hvi_emp.solvers.idefix_stage2` | `IdefixConfig.from_expansion(exp, ...)`, `fletcher_idefix_config("fig6_parallel" \| "fig6_halfspace" \| "fig7_perpendicular")`, `write_problem_directory(cfg, out_dir, ...)`, `read_idefix_vtk(path)`, `cavity_radius(...)` |
 | `hvi_emp.solvers.openmhd_stage2` | `OpenMHDConfig.from_expansion(exp, ...)`, `cavity_estimates(cfg)`, `write_model_f90(cfg, path)`, `write_run_notes(cfg, path)` |
-| `hvi_emp.solvers.picongpu_stage3` | `PIConGPUConfig.from_expansion(exp, at_frequency=...)`, `write_problem_directory(cfg, out_dir)` |
+| `hvi_emp.solvers.picongpu_stage3` | `PIConGPUConfig.from_expansion(exp, ..., probes_only=True)`, `write_input_set(cfg, out_dir, ...)`, `load_probe_timeseries(dir)`, `compare_with_reduced_emp(ts, emp)` |
 | `hvi_emp.solvers.warpx_stage3` | `WarpXEMPConfig.from_expansion(exp, at_frequency=...)`, `write_picmi_script(cfg, path)`, `write_warpx_inputs(cfg, path)`, `load_warpx_probe(dir, x, z)`, `compare_with_reduced_model(probe, emp)` |
+| `hvi_emp.solvers.warpx_handoff` | `WarpXHandoffConfig`, `write_warpx_from_handoff(handoff, out_dir, cfg)` (2D-RZ Theta-Implicit Newton–GMRES + Silver–Mueller BCs) |
+
+### Operational CLI Scripts (`scripts/`)
+
+| Script | Purpose |
+| :--- | :--- |
+| `scripts/run_plate_perforation.py` | End-to-end thin-plate & Whipple-shield perforation (`--mode md` Kokkos LAMMPS or `--mode sph` OpenCourant SPH) + Fraunhofer ParaView movies |
+| `scripts/run_miluphcuda_fletcher.py` *(branch `sph`)* | End-to-end CUDA SPH (`miluphcuda`) + per-frame non-ideal Saha `.vtp`/`.pvd` + Fletcher Fig. 6 3-panel `.png`/`.mp4` + `idefix_handoff.json` |
+| `scripts/render_idefix_fig6.py` | 3-panel Fletcher Fig. 6 renderer (density, Saha $\log_{10} n_e$ + exact $\Psi$ magnetic field lines, masked plume $T$) + `--movie` for `fig6_halfspace` |
+| `scripts/m2c_handoff.py` & `scripts/warpx_from_handoff.py` | Collisional → collisionless hydrocode-to-PIC handoff audit (`.npz`/`.json`) and coupled WarpX 2D-RZ deck generation |
+| `scripts/campaign_queue.py` | Lock-safe, resource-aware GPU/CPU DAG scheduler (`init`, `add`, `status`, `run`, `retry`, `cancel`) for unattended multi-day campaigns |
+| `scripts/render_overlap_composite.py` | Overlapping multi-scale ParaView composite movie across Stage 1–3 chapters |
 
 ---
 

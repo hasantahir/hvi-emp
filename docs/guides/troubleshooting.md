@@ -115,10 +115,33 @@ Quick symptom-to-fix index for Python setup, production solver builds, GPU/MPI r
 - **Cause:** Harmless Kokkos warning during the initial energy-minimisation (`minimize`) step before NVE dynamics begin.
 - **Fix:** No action needed; once `run` begins, Kokkos runs fully on the GPU.
 
-### PIConGPU build errors on duplicate `UsedParticle*` declarations
+### Idefix aborts on Blackwell RTX 50-series with `Unknown device in cuda warp per sm allocation granularity`
 
-- **Cause:** Newer PIConGPU versions define `UsedField2Particle`, `UsedParticleCurrentSolver`, `UsedParticlePusher`, and `UsedParticleShape` in `species.param`.
-- **Fix:** Run `python scripts/fix_picongpu_params.py <pic_dir>` before `pic-build`.
+- **Cause:** Idefix 2.3.0 ships Kokkos 4.5, which predates Blackwell `sm_120` warp-allocation tables.
+- **Fix:** Update Idefix's bundled Kokkos submodule to ≥ 4.7, wipe `CMakeCache.txt`/`CMakeFiles`, and configure with `-DKokkos_ARCH_BLACKWELL120=ON -DIdefix_RECONSTRUCTION=Linear -DIdefix_EVOLVE_VECTOR_POTENTIAL=ON`:
+  ```bash
+  git -C ~/src/idefix/src/kokkos fetch --tags
+  git -C ~/src/idefix/src/kokkos checkout 4.7.04
+  ```
+
+### PIConGPU build errors on duplicate `UsedParticle*` declarations, `FieldTmpSolvers`, or missing `openPMD` MPI
+
+- **Duplicate `UsedParticle*`:** Newer PIConGPU versions define `UsedField2Particle`, `UsedParticleCurrentSolver`, `UsedParticlePusher`, and `UsedParticleShape` in `species.param`. Run `python scripts/fix_picongpu_params.py <pic_dir>` before `pic-build`.
+- **`FieldTmpSolvers` undefined (PIConGPU 0.9+):** Fixed in `picongpu_stage3.py` (`fileOutput.param` now emits `FieldTmpSolvers`); regenerate the case or pass `-DCMAKE_POLICY_VERSION_MINIMUM=3.5` when building with CMake 4.x.
+- **`--openPMD.period` unrecognised:** Occurs when `openPMD-api` was built without MPI (`nompi` ADIOS2) so `find_package(openPMD COMPONENTS MPI)` silently skipped it. Install MPI-enabled `openpmd-api` + `adios2` (`mpi_openmpi*`) and pass `-DPIC_USE_openPMD=ON` to `pic-build`.
+- **Disk filling on 3D `.bp` dumps:** Set `probes_only=True` in `PIConGPUConfig.from_expansion(...)` and archive probes to compressed `.npz` right after each run.
+
+### WarpX 25.03 RZ Implicit Handoff Errors (`warpx_from_handoff.py`)
+
+- **`domain size not divisible by blocking_factor`:** Fixed in `warpx_handoff.py` (`nr`, `nz` now round up to multiples of `8`, preserving `dx`).
+- **`PML are not implemented in RZ geometry with FDTD`:** Fixed in `warpx_handoff.py` (sets native `boundary.field_lo = ["none", "absorbing_silver_mueller"]`, `boundary.field_hi = ["absorbing_silver_mueller", "pec"]`).
+- **`AttributeError: 'Simulation' object has no attribute 'particles'`:** Fixed in `warpx_handoff.py` (uses `pywarpx.particle_containers.ParticleContainerWrapper(name).add_particles(...)`).
+- **`Picard solver failed to converge` (period-2 oscillation when $\omega_{pe}\Delta t > 1$):** Fixed in `warpx_handoff.py` (uses `NewtonNonlinearSolver` + `GMRESLinearSolver`, which converges in ~2–3 Newton steps per timestep). Pass `--t-max-transits 0.1` when only the radiating RF window (~1–2 µs) is needed.
+
+### `miluphcuda` CUDA SPH build or input errors (`sph` branch)
+
+- **`/usr/local/cuda-12.8/bin/nvcc: not found` or missing `libconfig.h`:** Upstream `miluphcuda`'s `Makefile` hardcodes `/usr/local/cuda-12.8` and system HDF5/libconfig paths. Install `libconfig` (`conda install -c conda-forge libconfig -y`) and build with `bash scripts/install_miluphcuda.sh --dim 2 --arch sm_120`.
+- **`#error You cannot choose VON_MISES_PLASTICITY and COLLINS_PLASTICITY_SIMPLE` or `ERROR in input file, particle no. 1`:** Upstream `include/parameter.h` enables `COLLINS_PLASTICITY_SIMPLE 1` and `PALPHA_POROSITY 1` by default (adding extra porosity input columns). `scripts/install_miluphcuda.sh` automatically disables both for solid-metal Tillotson impacts, matching `miluphcuda_stage1.py`'s exact 13-column (2D) / 20-column (3D) `src/io.cu` ASCII layout.
 
 ---
 

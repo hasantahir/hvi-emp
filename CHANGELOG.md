@@ -15,6 +15,49 @@ diffs, which no longer exist. From b14 onwards, use `git log`.
 
 ## Unreleased
 
+### CUDA SPH, Thin-Plate / Whipple Perforation, Half-Space MHD & Campaign Automation
+
+- **CUDA SPH Stage 1 (`sph` branch — `miluphcuda`):** Added
+  `hvi_emp/solvers/miluphcuda_stage1.py`, `scripts/install_miluphcuda.sh`,
+  `scripts/run_miluphcuda_fletcher.py`, and `tests/test_miluphcuda.py` (6/6
+  passing). Verified end-to-end on an NVIDIA RTX 5090 (`sm_120`) for 2D oblique
+  30° Al → Al @ 30 km/s impacts with verified Tillotson EOS, von Mises
+  plasticity, true zero-density vacuum free boundary, per-particle non-ideal
+  Saha `.vtp`/`.pvd` export, Fletcher Fig. 6 3-panel `.mp4` rendering, and
+  `idefix_handoff.json`.
+- **Macroscopic SPH Thin-Plate & Whipple-Shield Perforation:** Added
+  `hvi_emp/solvers/openradioss_plate.py` (`OpenRadiossPlateConfig`, Johnson–Cook
+  `/MAT/LAW4`, Mie–Grüneisen `/EOS/GRUNEISEN`, tensile spall cutoff in
+  `kg, mm, ms` units) and unified `scripts/run_plate_perforation.py --mode sph`
+  with Fraunhofer side-on ParaView rendering (`SPHELEM_Plastic_Strain`,
+  `SPHELEM_Specific_Energy`).
+- **Atomistic Thin-Plate / Whipple MD & Upgraded PML (`lammps_stage1.py`):**
+  Added `plate_perforation_config` (`scripts/run_plate_perforation.py --mode md
+  [--whipple]`, clamped lateral perimeter + free rear face + tumbling spall
+  cloud + `camera="fraunhofer"`), oblique impacts (`angle_deg` in `[0, 80)°`
+  with uprange aiming and downrange vacuum padding), graded 3-shell Langevin
+  PML (`damp = 0.30 → 0.08 → 0.02 ps`) + fixed outer cradle, `standoff_radii=2.5`,
+  `early_frames=12`, and Kokkos VRAM tuning knobs (`neighbor_skin`,
+  `include_coord`, `sort_dump`).
+- **2D Half-Space Oblique Idefix MHD (`fig6_halfspace`) & Blackwell Kokkos 4.7:**
+  Added `geometry="halfspace"` (conducting wall at $y=0$, horizontal $\mathbf{B}_0$,
+  30° tilted plume) and `scripts/render_idefix_fig6.py` (solid white exact
+  $\Psi$ magnetic field-line contours, masked ambient floor, Stage-2 Saha $n_e$).
+  Defaulted high-contrast cavities to TVD `Linear` + `hll` and documented/automated
+  the Kokkos `4.7.04` bump required on Blackwell `sm_120` GPUs.
+- **WarpX 25.03 RZ Implicit Handoff (`warpx_handoff.py`, `warpx_from_handoff.py`):**
+  Fixed AMReX `blocking_factor=8` grid divisibility, switched RZ FDTD boundaries
+  from PML to `absorbing_silver_mueller` + `pec`, migrated particle injection to
+  `ParticleContainerWrapper.add_particles`, switched implicit solve from Picard
+  to `NewtonNonlinearSolver` + `GMRESLinearSolver` (unconditionally convergent
+  for $\omega_{pe}\Delta t > 1$), and added `--t-max-transits`.
+- **PIConGPU 0.9+ & Unattended Campaign Scheduler:** Added `FieldTmpSolvers`
+  emission, `probes_only=True` mode (eliminating 80+ GB 3D `.bp` dumps),
+  fixed `compare_with_reduced_emp`, and added `scripts/campaign_queue.py`
+  (lock-safe resource-aware GPU/CPU DAG scheduler with `--gpu-exclusive`,
+  `--max-cpus`, `--min-free-gb`, `--allow-failed-dep`, and `--keep-alive`),
+  plus `scripts/render_overlap_composite.py`.
+
 ### Publication readiness
 
 - `CITATION.cff` (validated against the CFF 1.2.0 schema) and real author
@@ -149,5 +192,7 @@ Snapshot of the tree as shipped in `hvi_emp_2026-09-17_b14.zip`
   from the startup transient, and the CFL estimate is ~19× optimistic.
 - Ionisation ladder truncates at 3 stages; a real run reported the Ebeling
   depression exceeding the ionisation energy (pressure ionisation).
-- EOS validity ceiling above 20 km/s.
-- CUDA paths have never executed anywhere.
+- EOS validity ceiling above 20 km/s (mitigated by Tillotson/tabular EOS and
+  `miluphcuda` CUDA SPH on the `sph` branch).
+- GPU/CUDA execution verified on RTX 5090 (`sm_120`) across LAMMPS Kokkos,
+  Idefix Kokkos 4.7, PIConGPU 0.9, and `miluphcuda` CUDA SPH.
