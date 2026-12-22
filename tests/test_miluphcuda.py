@@ -1,0 +1,100 @@
+"""Tests for the miluphcuda CUDA SPH Stage 1 bridge (sph branch)."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from hvi_emp.solvers.miluphcuda_stage1 import (
+    MiluphCUDAConfig,
+    generate_initial_particles,
+    postprocess_sph_frame,
+    write_material_cfg,
+    write_problem_directory,
+)
+
+
+def test_miluphcuda_material_cfg_uses_verified_tillotson_al():
+    cfg = MiluphCUDAConfig(projectile="Al", target="Al", velocity=30e3, angle_deg=30.0)
+    text = write_material_cfg(cfg)
+    assert "type = 2;" in text
+    assert "till_rho_0 = 2.700000e+03;" in text
+    assert "till_A = 7.520000e+10;" in text
+    assert "yield_stress =" in text
+
+
+def test_miluphcuda_rejects_unverified_tillotson_material():
+    cfg = MiluphCUDAConfig(projectile="W", target="Al")
+    with pytest.raises(KeyError, match="Tillotson"):
+        write_material_cfg(cfg)
+
+
+def test_miluphcuda_oblique_particles_geometry_and_velocity():
+    cfg = MiluphCUDAConfig(
+        projectile="Al", target="Al", diameter=1e-4, velocity=30e3,
+        angle_deg=30.0, dim=2, particles_per_radius=6,
+        target_width_radii=10.0, target_depth_radii=5.0,
+    )
+    parts = generate_initial_particles(cfg)
+    assert parts["n_projectile"] > 50
+    assert parts["n_target"] > 500
+    assert parts["n_total"] == parts["n_projectile"] + parts["n_target"]
+
+    # Target strictly at y <= 0; projectile strictly at y > 0 (no overlap)
+    t_mask = parts["mat_id"] == 0
+    p_mask = parts["mat_id"] == 1
+    assert np.all(parts["pos"][t_mask, 1] <= 0.0)
+    assert np.all(parts["pos"][p_mask, 1] > 0.0)
+
+    # Projectile velocity tilted at 30 deg from downward normal
+    vx = parts["vel"][p_mask, 0]
+    vy = parts["vel"][p_mask, 1]
+    assert np.allclose(vx, 30e3 * np.sin(np.deg2rad(30.0)))
+    assert np.allclose(vy, -30e3 * np.cos(np.deg2rad(30.0)))
+
+    # Projectile starts uprange (x < 0) so trajectory strikes (0, 0)
+    assert float(parts["pos"][p_mask, 0].mean()) < 0.0
+
+
+def test_miluphcuda_write_problem_directory(tmp_path):
+    cfg = MiluphCUDAConfig(
+        projectile="Al", target="Al", diameter=1e-4, velocity=30e3,
+        angle_deg=30.0, dim=2, particles_per_radius=5,
+        target_width_radii=8.0, target_depth_radii=4.0,
+    )
+    res = write_problem_directory(cfg, str(tmp_path / "sph_al30"))
+    for name in ("material.cfg", "impact.0000", "run.sh", "README.txt"):
+        p = Path(res["paths"][name])
+        assert p.is_file() and p.stat().st_size > 0, name
+
+
+def test_miluphcuda_postprocess_infers_plasma_and_writes_vtp(tmp_path):
+    # Synthetic expanding hot Al plume above y = 0 + cold solid target below
+    pos = np.array([
+        [0.0, -1e-5],
+        [1e-5, 2e-5],
+        [2e-5, 4e-5],
+    ])
+    vel = np.array([
+        [0.0, 0.0],
+        [1.5e4, 2.5e4],
+        [1.2e4, 2.0e4],
+    ])
+    rho = np.array([2700.0, 10.0, 1.0])
+    mass = np.array([1e-12, 1e-12, 1e-12])
+    # Cold solid vs ~30 MJ/kg shock-heated Al vapor/plasma
+    e_int = np.array([1e4, 4.0e7, 6.0e7])
+
+    vtp = tmp_path / "sph_frame.vtp"
+    out = postprocess_sph_frame(pos, vel, mass, rho, e_int,
+                                material="Al", vtp_path=str(vtp))
+    assert out["n_plume"] == 2
+    assert out["T_eV_max"] > 0.5
+    assert out["Zbar_mean"] > 0.0
+    assert out["total_charge_C"] > 0.0
+    assert vtp.is_file() and vtp.stat().st_size > 100
