@@ -436,9 +436,9 @@ def run_opencourant_plate(directory: str, run_name: str = "plate_hvi",
 
 
 _OC_COLOUR_STYLES = {
-    "SPHELEM_Specific_Energy": ("Inferno (matplotlib)", "Specific Energy [kJ/kg]", False),
+    "SPHELEM_Specific_Energy": ("Black-Body Radiation", "Specific Energy [kJ/kg]", False),
     "SPHELEM_Plastic_Strain": ("Turbo", "Plastic Strain", False),
-    "SPHELEM_Von_Mises": ("Inferno (matplotlib)", "Von Mises Stress [GPa]", False),
+    "SPHELEM_Von_Mises": ("Black-Body Radiation", "Von Mises Stress [GPa]", False),
     "SPHELEM_Pressure": ("Cool to Warm", "Pressure [GPa]", False),
     "Velocity": ("Plasma (matplotlib)", "Speed [m/s]", False),
     "PART_ID": ("Turbo", "Part ID", False),
@@ -462,7 +462,7 @@ def write_opencourant_scene_script(
     ``Point Gaussian`` particles.
     """
     preset_name, bar_title, _ = _OC_COLOUR_STYLES.get(
-        colour_by, ("Inferno (matplotlib)", colour_by, False)
+        colour_by, ("Black-Body Radiation", colour_by, False)
     )
     here = os.path.dirname(os.path.abspath(out_path)) or "."
     vtk_rel = os.path.relpath(vtk_dir, here)
@@ -536,7 +536,12 @@ scene.AnimationTime = times[int(0.75 * (len(times) - 1))]
 pts.UpdatePipeline()
 arr = pts.GetPointDataInformation().GetArray(COLOUR_BY)
 lut = GetColorTransferFunction(COLOUR_BY)
-lut.ApplyPreset({preset_name!r}, True)
+for _preset in ({preset_name!r}, "Black-Body Radiation", "Plasma (matplotlib)", "Turbo", "Cool to Warm"):
+    try:
+        if lut.ApplyPreset(_preset, True):
+            break
+    except RuntimeError:
+        continue
 if arr is not None:
     lo, hi = arr.GetRange(-1 if COLOUR_BY == "Velocity" else 0)
     if hi <= lo:
