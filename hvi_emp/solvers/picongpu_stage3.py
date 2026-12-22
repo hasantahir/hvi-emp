@@ -833,8 +833,11 @@ namespace picongpu
     /** Native EM fields only: avoids the derivedAttributes namespace rename
      *  across PIConGPU 0.7 -> 0.8+ (deriveField::derivedAttributes was moved)
      *  while keeping E, B, J and all particle species (Probes, e, i).
+     *  FieldTmpSolvers is required by FieldTmp.x.cpp in PIConGPU 0.9+.
      */
-    using FileOutputFields = MakeSeq_t<FieldE, FieldB, FieldJ>;
+    using NativeFileOutputFields = MakeSeq_t<FieldE, FieldB, FieldJ>;
+    using FieldTmpSolvers = MakeSeq_t<>;
+    using FileOutputFields = MakeSeq_t<NativeFileOutputFields, FieldTmpSolvers>;
 } // namespace picongpu
 """
     if path:
