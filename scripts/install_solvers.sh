@@ -433,13 +433,17 @@ do_m2c() {
         else
             warn "PETSC_DIR is unset and no conda PETSc found."
             warn "M2C will not configure without it. Either:"
-            say  "      mamba install -c conda-forge petsc openmpi"
+            say  "      mamba install -c conda-forge petsc 'eigen=3.4.*' bison flex libboost-headers openmpi"
             say  "      export PETSC_DIR=\$CONDA_PREFIX"
-            say  "  or, with apt:  sudo apt install petsc-dev libopenmpi-dev"
+            say  "  or, with apt:  sudo apt install petsc-dev libeigen3-dev bison flex libopenmpi-dev"
             MISSING+=("PETSc (for m2c)")
             FAILED+=(m2c)
             return 1
         fi
+    fi
+
+    if [[ $DRY -eq 0 && -n "${CONDA_PREFIX:-}" ]]; then
+        export CMAKE_PREFIX_PATH="${CONDA_PREFIX}${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}"
     fi
 
     local build="$dir/build"
@@ -450,7 +454,15 @@ do_m2c() {
         ( cd "$build" && cmake .. ) >"$build/cmake.log" 2>&1 || {
             bad "cmake failed; last 15 lines of $build/cmake.log:"
             sed -e 's/^/      /' "$build/cmake.log" | tail -15
+            say "  Hint: M2C requires Eigen 3.x (pin 'eigen=3.4.*' if conda-forge pulled 5.x)"
+            say "        plus bison and flex for parser/."
             FAILED+=(m2c); return 1; }
+        # Out-of-source CMake generates build/version.h while Utils.cpp includes
+        # <version.h> from the source root; generate it and symlink before make.
+        make -C "$build" VersionHeader >>"$build/build.log" 2>&1 || true
+        if [[ -f "$build/version.h" && ! -e "$dir/version.h" ]]; then
+            ln -sf "$build/version.h" "$dir/version.h"
+        fi
         build_log "$build/build.log" make -C "$build" -j "$JOBS" || {
             FAILED+=(m2c); return 1; }
         if [[ -x "$build/m2c" ]]; then
@@ -622,17 +634,18 @@ do_picongpu() {
     record_env "export PIC_BACKEND=cuda"
 
     say ""
-    say "  PIConGPU needs boost, CMake, an MPI and openPMD-api/ADIOS2 before"
-    say "  pic-build will work. In this conda environment:"
+    say "  PIConGPU needs compiled Boost (libboost-devel), CMake, MPI and"
+    say "  openPMD-api/ADIOS2 before pic-build will work. In this conda env:"
     say ""
-    say "      mamba install -c conda-forge boost cmake openmpi \\"
+    say "      mamba install -c conda-forge libboost-devel cmake openmpi \\"
     say "                    openpmd-api adios2 zlib"
     say ""
-    say "  Then, per simulation:"
+    say "  Then, per simulation (CMAKE_POLICY_VERSION_MINIMUM=3.5 avoids a"
+    say "  CMake >= 4.0 error in PIConGPU's FindADIOS.cmake):"
     say "      source $ENVFILE"
     say "      pic-create \$PIC_EXAMPLES/KelvinHelmholtz ~/picInputs/hviEMP"
     say "      cp -r <deck>/include <deck>/etc ~/picInputs/hviEMP/"
-    say "      cd ~/picInputs/hviEMP && pic-build -b \"cuda:<arch>\""
+    say "      cd ~/picInputs/hviEMP && CMAKE_POLICY_VERSION_MINIMUM=3.5 pic-build -b \"cuda:<arch>\""
     say ""
     say "  This one genuinely takes an afternoon. Everything else works"
     say "  without it, and the bridge writes the decks regardless."

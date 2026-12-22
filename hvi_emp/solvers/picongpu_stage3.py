@@ -718,14 +718,21 @@ namespace picongpu
     using HviParticleCurrentSolver = currentSolver::Esirkepov<
         HviParticleShape>;
 {compat}
+    value_identifier(float_X, HviMassRatioElectron, 1.0);
+    value_identifier(float_X, HviChargeRatioElectron, 1.0);
     value_identifier(float_X, MassRatioIon, {A * AMU / M_ELECTRON:.8e});
     value_identifier(float_X, ChargeRatioIon, {-cfg.Zbar:.8e});
 
+    /* PIConGPU 0.8+ requires every charged species to declare massRatio and
+     * chargeRatio explicitly rather than defaulting to 1.0 in
+     * speciesDefinition.unitless. */
     using ParticleFlagsElectrons = MakeSeq_t<
         particlePusher<HviParticlePusher>,
         shape<HviParticleShape>,
         interpolation<HviField2Particle>,
-        current<HviParticleCurrentSolver>>;
+        current<HviParticleCurrentSolver>,
+        massRatio<HviMassRatioElectron>,
+        chargeRatio<HviChargeRatioElectron>>;
 
     using ParticleFlagsIons = MakeSeq_t<
         particlePusher<HviParticlePusher>,
@@ -809,7 +816,11 @@ def write_file_output_param(cfg: PIConGPUConfig,
     """What goes into the openPMD output."""
     text = _HEADER.format(what="openPMD output selection.")
     text += """
-#include "picongpu/particles/particleToGrid/ComputeGridValuePerFrame.def"
+#include "picongpu/fields/FieldB.hpp"
+#include "picongpu/fields/FieldE.hpp"
+#include "picongpu/fields/FieldJ.hpp"
+
+#include <pmacc/meta/conversion/MakeSeq.hpp>
 
 namespace picongpu
 {
@@ -819,13 +830,11 @@ namespace picongpu
      */
     using FileOutputParticles = MakeSeq_t<Probes, PIC_Electrons, PIC_Ions>;
 
-    using ChargeDensity_Seq = deriveField::CreateEligible_t<
-        VectorAllSpecies, deriveField::derivedAttributes::ChargeDensity>;
-    using Density_Seq = deriveField::CreateEligible_t<
-        VectorAllSpecies, deriveField::derivedAttributes::Density>;
-
-    using FileOutputFields = MakeSeq_t<FieldE, FieldB, FieldJ,
-                                       ChargeDensity_Seq, Density_Seq>;
+    /** Native EM fields only: avoids the derivedAttributes namespace rename
+     *  across PIConGPU 0.7 -> 0.8+ (deriveField::derivedAttributes was moved)
+     *  while keeping E, B, J and all particle species (Probes, e, i).
+     */
+    using FileOutputFields = MakeSeq_t<FieldE, FieldB, FieldJ>;
 } // namespace picongpu
 """
     if path:
@@ -1021,7 +1030,9 @@ Note: in PIConGPU releases before 0.8 `simulation.param` is called
 Build and run
 -------------
   cd $HOME/picInputs/hviEMP
-  {build_command(cfg, gpu=gpu)}
+  # On CMake >= 4.0 (e.g. conda-forge), set CMAKE_POLICY_VERSION_MINIMUM=3.5
+  # so PIConGPU's FindADIOS.cmake configures cleanly:
+  CMAKE_POLICY_VERSION_MINIMUM=3.5 {build_command(cfg, gpu=gpu)}
   tbg -s bash -c etc/picongpu/{ntask}.cfg \\
       -t etc/picongpu/bash/mpiexec.tpl $SCRATCH/runs/hviEMP_001
 

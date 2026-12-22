@@ -41,11 +41,31 @@ from __future__ import annotations
 
 import multiprocessing as mp
 import os
+import sys
+import threading
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from typing import Any, Callable, Iterable, Sequence
 
 __all__ = ["cpu_count", "default_workers", "parallel_map", "ParallelResult",
            "in_worker_process"]
+
+#: Modules whose import initialises OpenMPI, AMReX, or CUDA background
+#: threads. Calling POSIX fork() afterwards on Linux deadlocks on inherited
+#: mutexes (seen in `hvi_emp doctor` when self_test() runs after probing
+#: LAMMPS and pywarpx).
+_FORK_UNSAFE_MODULES = ("lammps", "pywarpx", "mpi4py", "cupy")
+
+
+def _must_avoid_fork() -> bool:
+    """True when POSIX fork() is unsafe in the current process."""
+    if not sys.platform.startswith("linux"):
+        return False
+    if threading.active_count() > 1:
+        return True
+    if any(m in sys.modules for m in _FORK_UNSAFE_MODULES):
+        return True
+    return any(os.environ.get(v) for v in (
+        "OMPI_COMM_WORLD_SIZE", "PMI_RANK", "PMIX_RANK"))
 
 
 def in_worker_process() -> bool:
@@ -202,7 +222,10 @@ def parallel_map(fn: Callable[[Any], Any],
         return res if on_error == "skip" else res.raise_if_failed()
 
     out = [None] * n
-    with ProcessPoolExecutor(max_workers=w) as pool:
+    pool_kw = {}
+    if _must_avoid_fork():
+        pool_kw["mp_context"] = mp.get_context("spawn")
+    with ProcessPoolExecutor(max_workers=w, **pool_kw) as pool:
         futures = {pool.submit(fn, it): k for k, it in enumerate(items)}
         done = 0
         for fut in as_completed(futures):

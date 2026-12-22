@@ -167,3 +167,26 @@ def test_the_file_is_still_structurally_sane(tmp_path, monkeypatch):
     assert text.count("{") == text.count("}")
     for needed in ("PIC_Electrons", "PIC_Ions", "Probes", "VectorAllSpecies"):
         assert needed in text
+
+
+def test_electrons_declare_explicit_mass_and_charge_ratio(tmp_path, monkeypatch):
+    """PIConGPU 0.8+ fails in speciesDefinition.unitless if a charged species
+    omits massRatio or chargeRatio rather than defaulting to 1.0."""
+    monkeypatch.setenv("PICSRC", _checkout(tmp_path, "modern", MODERN_SPECIES))
+    text = write_species_definition_param(CFG)
+    assert "HviMassRatioElectron" in text
+    assert "HviChargeRatioElectron" in text
+    elec_block = text.split("using ParticleFlagsElectrons")[1].split(";")[0]
+    assert "massRatio<HviMassRatioElectron>" in elec_block
+    assert "chargeRatio<HviChargeRatioElectron>" in elec_block
+
+
+def test_file_output_param_avoids_removed_derivefield_namespace():
+    """PIConGPU 0.8+ moved deriveField::derivedAttributes; FileOutputFields
+    must stay version-portable across 0.7 and 0.8+."""
+    from hvi_emp.solvers.picongpu_stage3 import write_file_output_param
+
+    out = write_file_output_param(CFG)
+    assert "deriveField::derivedAttributes" not in out
+    assert "FileOutputParticles = MakeSeq_t<Probes, PIC_Electrons, PIC_Ions>" in out
+    assert "FileOutputFields = MakeSeq_t<FieldE, FieldB, FieldJ>" in out

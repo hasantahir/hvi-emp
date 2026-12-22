@@ -414,3 +414,15 @@ def test_every_kokkos_arch_has_a_minimum_cuda_toolkit():
         assert cc in D.CUDA_MIN_TOOLKIT, f"sm_{cc} has no minimum toolkit"
         assert D._kokkos_arch_for(cc).startswith(
             ("VOLTA", "TURING", "AMPERE", "ADA", "HOPPER", "BLACKWELL"))
+
+
+def test_parallel_map_avoids_fork_after_mpi_module_import(monkeypatch):
+    """Regression: on Linux, `hvi_emp doctor` imported lammps/pywarpx (which
+    start OpenMPI/AMReX threads) and then forked a 48-worker pool during
+    self_test(), deadlocking on inherited mutexes."""
+    import sys
+    import hvi_emp.parallel as P
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setitem(sys.modules, "lammps", object())
+    assert P._must_avoid_fork() is True
