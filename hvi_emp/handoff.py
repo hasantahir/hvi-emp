@@ -65,7 +65,8 @@ from .constants import E_CHARGE, EV_PER_K, K_B, M_ELECTRON
 
 __all__ = ["HandoffCriteria", "Handoff", "plasma_frequency",
            "coulomb_log", "nu_ei", "nu_en", "plume_mask", "assess",
-           "find_handoff", "extract", "load_handoff", "EPS0"]
+           "find_handoff", "extract", "load_handoff",
+           "handoff_conservation_audit", "EPS0"]
 
 EPS0 = 8.8541878128e-12          # F/m
 
@@ -461,3 +462,114 @@ def _wquantile(v, w, q):
     o = np.argsort(v)
     c = np.cumsum(w[o])
     return v[o][min(np.searchsorted(c, q * c[-1]), v.size - 1)]
+
+
+def handoff_conservation_audit(handoff: Handoff, *,
+                               idefix_cfg=None,
+                               pic_cfg=None,
+                               m_ion_kg: float | None = None,
+                               B0: float = 3.0e-5) -> dict:
+    """Quantify mass, charge, kinetic/thermal energy continuity and physical
+    time-overlap across the hydrocode -> MHD / PIC handoff boundary.
+
+    Returns a JSON-serialisable dictionary suitable for saving directly as
+    ``handoff_audit.json`` and reporting in verification tables.
+    """
+    from .constants import MU_0
+
+    s = handoff.summary
+    f = handoff.fields
+    vol = np.asarray(f["cell_volume"], float)
+    mask = np.asarray(f["plume_mask"], bool)
+    n_e = np.asarray(f["n_e"], float)
+    n_h = np.asarray(f["n_heavy"], float)
+    T_K = np.asarray(f["T_K"], float)
+    vel = np.asarray(f["velocity"], float)
+
+    N_e_src = float(np.where(mask, n_e * vol, 0.0).sum())
+    Q_src = N_e_src * E_CHARGE
+    by_mat = s.get("plume_mass_kg_by_material") or {}
+    M_src = float(sum(float(v) for v in by_mat.values()))
+    if M_src <= 0.0 and m_ion_kg is not None:
+        M_src = float(np.where(mask, n_h * vol, 0.0).sum()) * float(m_ion_kg)
+
+    v2 = np.sum(vel ** 2, axis=-1)
+    if m_ion_kg is not None and np.any(n_h > 0):
+        rho_cell = n_h * float(m_ion_kg)
+    elif M_src > 0.0 and N_e_src > 0.0:
+        # Scale mass density proportionally to electron density when m_ion omitted
+        rho_cell = np.where(mask, n_e * (M_src / N_e_src), 0.0)
+    else:
+        rho_cell = np.zeros_like(n_e)
+
+    E_kin_src = float(0.5 * np.where(mask, rho_cell * v2 * vol, 0.0).sum())
+    E_th_src = float(1.5 * np.where(mask, (n_e + n_h) * K_B * T_K * vol, 0.0).sum())
+    t_h = float(s.get("time_s", 0.0))
+    f_coll = float(s.get("collisionless_fraction", 0.0))
+
+    r_ax = max(float(s.get("rms_axial_m", 0.0)), 1e-6)
+    r_rad = max(float(s.get("rms_radial_m", 0.0)), 1e-6)
+    R_eff = float(np.sqrt(r_ax * r_rad))
+    vol_eff = (4.0 / 3.0) * np.pi * R_eff ** 3
+    rho_mean = M_src / max(vol_eff, 1e-30)
+    v_mean = float(s.get("expansion_speed_mean_m_s", 0.0))
+    e_mag = B0 * B0 / (2.0 * MU_0)
+    beta_kin_mag = (0.5 * rho_mean * v_mean * v_mean) / max(e_mag, 1e-30)
+
+    audit = {
+        "source": {
+            "hydrocode": handoff.provenance.get("hydrocode", "M2C"),
+            "time_s": t_h,
+            "total_charge_C": Q_src,
+            "plume_mass_kg": M_src,
+            "E_kinetic_J": E_kin_src,
+            "E_thermal_J": E_th_src,
+            "T_e_eV_mean": float(s.get("T_e_eV_mean", 0.0)),
+            "Zbar_mean": float(s.get("Zbar_mean", 0.0)),
+            "v_expansion_m_s": v_mean,
+            "R_eff_m": R_eff,
+            "collisionless_fraction": f_coll,
+            "still_collisional_fraction": 1.0 - f_coll,
+            "beta_kin_to_B0": float(beta_kin_mag),
+        },
+        "downstream": {},
+    }
+
+    if idefix_cfg is not None:
+        V_id = (4.0 / 3.0) * np.pi * idefix_cfg.R0 ** 3
+        M_id = float(idefix_cfg.rho_plume * V_id)
+        # Homologous sphere v(r) = v_exp * (r/R0): <v^2> = (3/5) v_exp^2
+        E_kin_id = float(0.5 * M_id * (3.0 / 5.0) * idefix_cfg.v_expansion ** 2)
+        E_th_id = float(1.5 * idefix_cfg.p_plume * V_id)
+        t_dur_id = float(idefix_cfg.t_end_alfven * (idefix_cfg.R0 / idefix_cfg.v_alfven))
+        audit["downstream"]["idefix"] = {
+            "t_start_s": t_h,
+            "t_end_s": t_h + t_dur_id,
+            "plume_mass_kg": M_id,
+            "rel_mass_diff": (M_id - M_src) / M_src if M_src > 0 else 0.0,
+            "E_kinetic_J": E_kin_id,
+            "E_thermal_J": E_th_id,
+            "R0_m": float(idefix_cfg.R0),
+            "Rm": float(idefix_cfg.normalised()["Rm"])
+                  if np.isfinite(idefix_cfg.normalised()["Rm"]) else -1.0,
+            "R_cavity_analytic_m": float(idefix_cfg.cavity()["R_cavity"]),
+        }
+
+    if pic_cfg is not None:
+        sx, sy, sz = pic_cfg.sigma
+        N_e_pic = float(pic_cfg.n_e0 * (2.0 * np.pi) ** 1.5 * sx * sy * sz)
+        Q_pic = N_e_pic * E_CHARGE
+        g = pic_cfg.grid()
+        audit["downstream"]["picongpu"] = {
+            "t_start_s": t_h,
+            "t_end_s": t_h + float(g["t_end"]),
+            "total_charge_C": Q_pic,
+            "rel_charge_diff": (Q_pic - Q_src) / Q_src if Q_src > 0 else 0.0,
+            "n_e0_m3": float(pic_cfg.n_e0),
+            "T_eV": float(pic_cfg.T_eV),
+            "v_drift_m_s": float(pic_cfg.v_drift),
+            "cells_per_debye": float(g["cells_per_debye_actual"]),
+            "debye_resolved": bool(g["debye_resolved"]),
+        }
+
+    return audit

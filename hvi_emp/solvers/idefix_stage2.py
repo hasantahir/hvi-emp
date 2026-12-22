@@ -320,6 +320,69 @@ class IdefixConfig:
                 "model that covers partial ionisation."))
         return cfg
 
+    @classmethod
+    def from_handoff(cls, handoff,
+                     ion_mass_kg: float = 26.9815 * 1.66053906660e-27,
+                     B0: float = 3.0e-5,
+                     n_ambient: float = 1.0e11,
+                     T_ambient_eV: float = 0.1,
+                     m_ambient: float = 2.66e-26,
+                     coulomb_log: float = 10.0,
+                     resistive: bool = True,
+                     **overrides) -> "IdefixConfig":
+        """Initialise Idefix directly from a hydrocode ``Handoff`` bundle.
+
+        Maps the M2C plume's total mass, RMS radius, mean expansion speed,
+        electron temperature, and mean charge at ``handoff.summary['time_s']``
+        into a matched spherical or Cartesian Idefix setup on the exact same
+        physical clock (``t_phys = t_handoff + t_code * R0 / v_A``).
+        """
+        s = handoff.summary
+        by_mat = s.get("plume_mass_kg_by_material") or {}
+        m_plume = float(sum(float(v) for v in by_mat.values()))
+        if m_plume <= 0.0:
+            n_h = np.asarray(handoff.fields["n_heavy"], float)
+            vol = np.asarray(handoff.fields["cell_volume"], float)
+            mask = np.asarray(handoff.fields["plume_mask"], bool)
+            m_plume = float(np.where(mask, n_h * vol, 0.0).sum()) * ion_mass_kg
+        r_ax = max(float(s.get("rms_axial_m", 0.0)), 1e-4)
+        r_rad = max(float(s.get("rms_radial_m", 0.0)), 1e-4)
+        R0 = float(np.sqrt(r_ax * r_rad))
+        V_sph = (4.0 / 3.0) * np.pi * R0 ** 3
+        rho_p = max(m_plume / max(V_sph, 1e-30), 1e-18)
+
+        T_eV = max(float(s.get("T_e_eV_mean", 0.1)), 1e-3)
+        Zbar = max(float(s.get("Zbar_mean", 0.05)), 1e-3)
+        n_h_mean = rho_p / max(ion_mass_kg, 1e-30)
+        p_p = n_h_mean * (1.0 + Zbar) * K_B * (T_eV * K_PER_EV)
+
+        rho_a = n_ambient * m_ambient
+        p_a = 2.0 * n_ambient * T_ambient_eV * 1.602176634e-19
+        v_exp = max(float(s.get("expansion_speed_mean_m_s", 1e3)), 100.0)
+
+        eta = 0.0
+        if resistive:
+            eta_ohm_m = (SPITZER_ETA * max(Zbar, 1.0) * coulomb_log
+                         / max(T_eV, 1e-2) ** 1.5)
+            eta = eta_ohm_m / MU_0
+
+        kw = dict(
+            rho_plume=rho_p, rho_ambient=rho_a,
+            p_plume=max(p_p, 1e-12), p_ambient=max(p_a, 1e-14),
+            v_expansion=v_exp, B0=B0, R0=R0, eta_ohm=eta,
+            cfl=0.25, solver="hll", reconstruction="Linear",
+        )
+        kw.update(overrides)
+        cfg = cls(**kw)
+        cfg._audit()
+        cfg.notes.insert(
+            0,
+            f"Seeded from {handoff.provenance.get('hydrocode', 'M2C')} handoff "
+            f"at t_start = {float(s.get('time_s', 0.0)):.4e} s "
+            f"(M_plume = {m_plume:.3e} kg, R0 = {R0:.3e} m, "
+            f"v_exp = {v_exp:.3e} m/s).")
+        return cfg
+
     @staticmethod
     def _coupling_index(exp: ExpansionResult, B0: float,
                         margin: float) -> int:

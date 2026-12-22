@@ -70,8 +70,8 @@ CHAPTER_DEFAULTS = (
 #: which renders cold MD lattices and Gaussian plumes as flat pale blue.
 _FIELD_STYLE = {
     "T_eV": {"preset": "Black-Body Radiation", "title": "T [eV] (MD)",
-             "log": False, "range_lo": 0.05, "range_hi_frac": 0.30,
-             "range_hi_floor": 0.60, "below_color": [0.38, 0.41, 0.47]},
+             "log": True, "range_lo": 0.05, "range_hi_cap": 3.0,
+             "range_hi_floor": 0.80, "below_color": [0.38, 0.41, 0.47]},
     "Zbar": {"preset": "Inferno (matplotlib)", "title": "Zbar (INFERRED)",
              "log": False, "range_lo": 0.01,
              "below_color": [0.38, 0.41, 0.47]},

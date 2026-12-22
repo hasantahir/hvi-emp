@@ -103,15 +103,22 @@ def test_deck_potential_override():
 def test_deck_absorbing_boundaries_and_open_outflow():
     from hvi_emp.solvers.lammps_stage1 import config_for_scale
 
-    cfg = config_for_scale("paper")
+    cfg = config_for_scale("paper", dump_every=4000)
     assert cfg.absorbing_boundaries is True
+    assert cfg.standoff_radii >= 2.0
+    assert cfg.early_frames > 0
     deck = generate_input_deck(cfg, potential_dir="/pot")
     assert "boundary        f f f" in deck
     assert "thermo_modify   lost ignore" in deck
-    assert "fix             fbottom gbottom setforce 0.0 0.0 0.0" in deck
-    assert "fix             fabsorb gabsorb langevin 300.0 300.0 $(100.0*dt)" in deck
-    assert "group           gmobile  subtract gtarget gbottom" in deck
+    assert "fix             ffixed gfixed setforce 0.0 0.0 0.0" in deck
+    assert "fix             fabs1 gabs1 langevin 300.0 300.0 0.300" in deck
+    assert "fix             fabs2 gabs2 langevin 300.0 300.0 0.080" in deck
+    assert "fix             fabs3 gabs3 langevin 300.0 300.0 0.020" in deck
+    assert "group           gmobile subtract gtarget gfixed" in deck
     assert "region          simbox block -" in deck
+    assert "reset_timestep  0" in deck
+    assert "dump_modify     d1 first yes" in deck
+    assert "dump_modify     d1 append yes" in deck
 
     # Opt-out restores periodic x/y + shrink-wrapped z
     per = generate_input_deck(
@@ -119,7 +126,100 @@ def test_deck_absorbing_boundaries_and_open_outflow():
         potential_dir="/pot")
     assert "boundary        p p m" in per
     assert "thermo_modify   lost warn" in per
-    assert "fabsorb" not in per
+    assert "fabs1" not in per
+
+
+def test_deck_oblique_angle_and_kokkos_memory_options():
+    from hvi_emp.solvers.lammps_stage1 import config_for_scale
+
+    cfg = config_for_scale("paper", velocity=50e3, angle_deg=45.0,
+                           neighbor_skin=0.8, include_coord=False,
+                           sort_dump=False, dump_every=4000)
+    deck = generate_input_deck(cfg, potential_dir="/pot")
+    v_comp = 50e3 * 1e-2 / np.sqrt(2.0)           # Angstrom/ps
+    assert f"velocity        gproj set {v_comp:.4f} 0.0 {-v_comp:.4f} units box" in deck
+    assert "neighbor        0.8 bin" in deck
+    assert "compute         coord" not in deck
+    assert "c_coord" not in deck
+    assert "dump_modify     d1 sort id" not in deck
+    nx = cfg.resolved_cells()[0]
+    x_mid = nx * cfg.md().a0 / 2.0
+    proj_line = [ln for ln in deck.splitlines() if ln.startswith("region          proj sphere")][0]
+    xc = float(proj_line.split()[3])
+    assert xc < x_mid
+
+    with pytest.raises(ValueError, match="angle_deg"):
+        generate_input_deck(LammpsImpactConfig(angle_deg=85.0))
+
+
+def test_idefix_cartesian_oblique_B_and_cfl():
+    from hvi_emp.solvers.idefix_stage2 import (fletcher_idefix_config,
+                                               write_idefix_ini,
+                                               write_setup_cpp)
+
+    cfg = fletcher_idefix_config("fig7_perpendicular", B_angle_deg=45.0,
+                                 cfl=0.25, solver="hll",
+                                 reconstruction="Linear")
+    ini = write_idefix_ini(cfg)
+    cpp = write_setup_cpp(cfg)
+    assert "B_angle_deg     45" in ini
+    assert "CFL         0.25" in ini
+    assert "solver      hll" in ini
+    assert "B_angle_deg" in cpp
+    assert "sin(bAngle)" in cpp
+
+
+def test_unified_handoff_to_idefix_picongpu_and_audit():
+    from hvi_emp.constants import E_CHARGE
+    from hvi_emp.handoff import Handoff, handoff_conservation_audit
+    from hvi_emp.solvers.idefix_stage2 import IdefixConfig
+    from hvi_emp.solvers.picongpu_stage3 import PIConGPUConfig
+
+    vol = np.full((4, 4, 1), 1.0e-9)
+    mask = np.ones((4, 4, 1), dtype=np.uint8)
+    n_e = np.full((4, 4, 1), 1.0e18)
+    n_h = np.full((4, 4, 1), 2.0e18)
+    Z = np.full((4, 4, 1), 0.5)
+    T_K = np.full((4, 4, 1), 1.5 * 11604.5)
+    vel = np.zeros((4, 4, 1, 3))
+    vel[..., 0] = -1.5e4
+    N_e = float((n_e * vol).sum())
+    m_ion = 26.9815 * 1.66053906660e-27
+    M_tot = float((n_h * vol).sum()) * m_ion
+
+    h = Handoff(
+        summary={
+            "time_s": 1.2e-6,
+            "total_charge_C": N_e * E_CHARGE,
+            "N_free_electrons": N_e,
+            "T_e_eV_mean": 1.5,
+            "Zbar_mean": 0.5,
+            "expansion_speed_mean_m_s": 1.5e4,
+            "rms_axial_m": 0.01,
+            "rms_radial_m": 0.01,
+            "plume_mass_kg_by_material": {1: M_tot},
+            "collisionless_fraction": 0.72,
+        },
+        fields={
+            "cell_volume": vol, "plume_mask": mask,
+            "n_e": n_e, "n_heavy": n_h, "Zbar": Z,
+            "T_K": T_K, "velocity": vel,
+        },
+        criteria={"collisionless_fraction": 0.5},
+        provenance={"hydrocode": "M2C", "synthetic": True},
+    )
+
+    id_cfg = IdefixConfig.from_handoff(h, ion_mass_kg=m_ion)
+    pic_cfg = PIConGPUConfig.from_handoff(h, ion_mass_kg=m_ion,
+                                          at_frequency=916e6)
+    audit = handoff_conservation_audit(
+        h, idefix_cfg=id_cfg, pic_cfg=pic_cfg, m_ion_kg=m_ion)
+
+    assert abs(audit["downstream"]["idefix"]["rel_mass_diff"]) < 1e-6
+    assert abs(audit["downstream"]["picongpu"]["rel_charge_diff"]) < 1e-6
+    assert audit["downstream"]["idefix"]["t_start_s"] == pytest.approx(1.2e-6)
+    assert audit["downstream"]["picongpu"]["t_start_s"] == pytest.approx(1.2e-6)
+    assert audit["source"]["still_collisional_fraction"] == pytest.approx(0.28)
 
 
 def test_target_auto_sizing_scales_with_projectile():

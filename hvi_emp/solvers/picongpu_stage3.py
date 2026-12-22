@@ -312,6 +312,60 @@ class PIConGPUConfig:
         cfg._audit()
         return cfg
 
+    @classmethod
+    def from_handoff(cls, handoff,
+                     ion_mass_kg: float = 26.9815 * AMU,
+                     at_frequency: float | None = 916e6,
+                     **overrides) -> "PIConGPUConfig":
+        """Initialise PIConGPU directly from a hydrocode ``Handoff`` bundle.
+
+        Preserves total free charge ``Q = N_e * e`` of the M2C plume. When
+        ``at_frequency`` is given and the handoff peak density exceeds the
+        resonant density ``n_res(f)``, the Gaussian widths ``sigma`` are
+        ballistically expanded by ``(n_peak / n_res)^(1/3)`` so total free
+        charge is conserved while the grid resolves the Debye length cleanly
+        (matching Fletcher & Close 2017's ballistic-advance-to-resonance step).
+        """
+        s = handoff.summary
+        N_e = max(float(s.get("N_free_electrons", 0.0)), 1.0)
+        T_eV = max(float(s.get("T_e_eV_mean", 0.5)), 0.05)
+        Zbar = max(float(s.get("Zbar_mean", 0.1)), 0.05)
+        v_drift = max(float(s.get("expansion_speed_mean_m_s", 1e4)), 500.0)
+
+        s_ax = max(float(s.get("rms_axial_m", 1e-3)), 1e-5)
+        s_rad = max(float(s.get("rms_radial_m", 1e-3)), 1e-5)
+        # Charge-conserving Gaussian peak density for (s_rad, s_ax, s_rad)
+        n_e0 = N_e / ((2.0 * np.pi) ** 1.5 * s_rad * s_ax * s_rad)
+
+        scale = 1.0
+        if at_frequency is not None:
+            from ..emp import resonant_density
+            n_target = float(resonant_density(at_frequency))
+            if n_e0 > n_target > 0.0:
+                scale = float((n_e0 / n_target) ** (1.0 / 3.0))
+                s_ax *= scale
+                s_rad *= scale
+                n_e0 = n_target
+
+        kw = dict(
+            n_e0=float(n_e0),
+            T_eV=T_eV,
+            sigma=(s_rad, s_ax, s_rad),
+            drift_axis=(0.0, 1.0, 0.0),
+            v_drift=v_drift,
+            m_ion=ion_mass_kg,
+            Zbar=Zbar,
+        )
+        kw.update(overrides)
+        cfg = cls(**kw)
+        cfg._audit()
+        cfg.notes.insert(
+            0,
+            f"Seeded from {handoff.provenance.get('hydrocode', 'M2C')} handoff "
+            f"at t = {float(s.get('time_s', 0.0)):.4e} s (Q = {N_e * E_CHARGE:.3e} C, "
+            f"ballistic scale = {scale:.3g}x).")
+        return cfg
+
     # -- self-audit --------------------------------------------------------
     def _audit(self) -> list:
         g = self.grid()

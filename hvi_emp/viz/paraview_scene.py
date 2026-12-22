@@ -659,9 +659,9 @@ def write_scene_for(result: dict, out_path: str, preset: str = "talk",
 #: sequential map buries that in the middle of the range.
 PARTICLE_STYLE = {
     "T_eV": {"preset": "Black-Body Radiation",
-             "title": "temperature [eV]  (MD)", "log": False,
+             "title": "temperature [eV]  (MD)", "log": True,
              "below_color": [0.38, 0.41, 0.47], "range_lo": 0.05,
-             "range_hi_frac": 0.30, "range_hi_floor": 0.60},
+             "range_hi_cap": 3.0, "range_hi_floor": 0.80},
     "Zbar": {"preset": "Inferno (matplotlib)",
              "title": "mean charge Zbar  (INFERRED)", "log": False,
              "below_color": [0.38, 0.41, 0.47], "range_lo": 0.01},

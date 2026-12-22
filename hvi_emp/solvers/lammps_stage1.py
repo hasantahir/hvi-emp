@@ -159,11 +159,11 @@ BYTES_PER_ATOM = 250.0
 MD_SCALES = {
     "smoke": {"cells": 26, "radius": 0.8e-9, "ps": 4.0,
               "for": "does the machinery work at all"},
-    "talk": {"cells": 80, "radius": 2.0e-9, "ps": 15.0,
+    "talk": {"cells": 80, "radius": 2.0e-9, "ps": 25.0,
              "for": "looks like a real impact in a slide"},
-    "detailed": {"cells": 140, "radius": 3.5e-9, "ps": 25.0,
+    "detailed": {"cells": 140, "radius": 3.5e-9, "ps": 50.0,
                  "for": "resolved ejecta and fragment statistics"},
-    "paper": {"cells": 200, "radius": 5.0e-9, "ps": 40.0,
+    "paper": {"cells": 200, "radius": 5.0e-9, "ps": 100.0,
               "for": "publishable ejecta size distribution"},
     "fraile": {"cells": 306, "radius": 13.0e-9, "ps": 100.0,
                "for": "the largest run in this literature; a weekend"},
@@ -227,9 +227,11 @@ class LammpsImpactConfig:
     damping_walls: bool = False
     damping_gamma: float = 0.2
     absorbing_boundaries: bool = False
-    absorbing_wall_cells: float = 3.0
+    absorbing_wall_cells: float = 12.0
     bottom_fixed_cells: float = 2.0
     lateral_outflow_pad_A: float = 15.0
+    standoff_radii: float = 0.0    # vacuum gap above surface in projectile radii (0 -> 2 A)
+    early_frames: int = 0          # >0 enables fine-cadence approach+impact dump phase
     vacuum: float = 8.0e-9
     potential_file: str | None = None
     pair_style: str | None = None
@@ -239,6 +241,10 @@ class LammpsImpactConfig:
     seed: int = 42
     dump_every: int = 0            # 0 = no trajectory dump
     dump_path: str = "impact.dump"
+    angle_deg: float = 0.0         # incidence angle from surface normal [deg]
+    neighbor_skin: float = 2.0     # LAMMPS neighbor skin [Angstrom]
+    include_coord: bool = True     # compute coord/atom + dump column
+    sort_dump: bool = True         # dump_modify sort id (costly on Kokkos GPU)
 
     # -- resolved views ---------------------------------------------------
     def md(self) -> MDMaterial:
@@ -341,7 +347,9 @@ def config_for_scale(scale: str = "talk", material: str = "W",
               t_equilibrate=2e-13,
               t_production=spec["ps"] * 1e-12,
               timestep=timestep,
-              absorbing_boundaries=True)
+              absorbing_boundaries=True,
+              standoff_radii=2.5,
+              early_frames=12)
     kw.update(overrides)
     return LammpsImpactConfig(**kw)
 
@@ -374,7 +382,14 @@ def generate_input_deck(cfg: LammpsImpactConfig,
     r_coord = (a0 * 0.8660 if md.lattice == "bcc" else a0 * 0.7071) * 1.2
     r_A = cfg.projectile_radius * 1e10
     vac_A = cfg.vacuum * 1e10
-    v_Aps = -cfg.velocity * 1e10 * 1e-12          # m/s -> Angstrom/ps
+    if not (0.0 <= cfg.angle_deg < 80.0):
+        raise ValueError(
+            f"angle_deg must lie in [0, 80) degrees, got {cfg.angle_deg}")
+    theta = np.deg2rad(cfg.angle_deg)
+    v_mag_Aps = cfg.velocity * 1e10 * 1e-12       # m/s -> Angstrom/ps
+    vx_Aps = v_mag_Aps * float(np.sin(theta))
+    vz_Aps = -v_mag_Aps * float(np.cos(theta))
+    vx_str = "0.0" if cfg.angle_deg == 0.0 else f"{vx_Aps:.4f}"
     dt_ps = cfg.timestep * 1e12
     n_eq = max(int(round(cfg.t_equilibrate / cfg.timestep)), 1)
     n_run = max(int(round(cfg.t_production / cfg.timestep)), 1)
@@ -385,8 +400,18 @@ def generate_input_deck(cfg: LammpsImpactConfig,
                 else os.path.join(pot_dir, md.bundled_potential))
 
     z_top = nz * a0
-    z_gap = 2.0                                   # standoff before release
+    z_gap = (max(2.0, cfg.standoff_radii * r_A)
+             if cfg.standoff_radii > 0.0 else 2.0)
     zc = z_top + z_gap + r_A                      # projectile centre
+    if cfg.angle_deg == 0.0:
+        xc = nx * a0 / 2.0
+    else:
+        # Aim slightly uprange of target centre so the downrange crater and
+        # ejecta fan have generous target and vacuum room, then backtrack
+        # along the oblique flight path to the initial release point.
+        x_aim = 0.45 * nx * a0
+        xc_ideal = x_aim - (zc - z_top) * float(np.tan(theta))
+        xc = float(max(xc_ideal, -0.15 * nx * a0 + 1.5 * r_A))
 
     pair_coeff = {
         "eam/alloy": f"pair_coeff      * * {pot_path} {md.symbol} {md.symbol}",
@@ -395,12 +420,20 @@ def generate_input_deck(cfg: LammpsImpactConfig,
     }[md.pair_style]
 
     if cfg.absorbing_boundaries:
-        pad = max(3.0, cfg.lateral_outflow_pad_A / a0)
-        top_vac_A = max(vac_A, 6.0 * r_A + 150.0)
+        pad_x_lo = max(3.0, cfg.lateral_outflow_pad_A / a0, 0.20 * nx)
+        if cfg.angle_deg > 0.0 and xc - r_A < -pad_x_lo * a0:
+            pad_x_lo = max(pad_x_lo, (-(xc - 1.5 * r_A)) / a0)
+        pad_x_hi = max(3.0, cfg.lateral_outflow_pad_A / a0,
+                       (0.40 if cfg.angle_deg > 0.0 else 0.20) * nx)
+        pad_y = max(3.0, cfg.lateral_outflow_pad_A / a0, 0.20 * ny)
+        top_vac_A = max(vac_A, 6.0 * r_A + z_gap + 150.0)
         z_hi_lat = nz + (2.0 * r_A + z_gap + top_vac_A) / a0
-        z_fix = min(cfg.bottom_fixed_cells, max(1.0, nz * 0.1))
-        w_abs = min(max(cfg.absorbing_wall_cells, 9.0 / a0),
-                    nx * 0.15, ny * 0.15, nz * 0.2)
+        z_fix = min(cfg.bottom_fixed_cells, max(1.0, nz * 0.08))
+        w_tot = min(max(cfg.absorbing_wall_cells, 12.0),
+                    nx * 0.16, ny * 0.16, nz * 0.22)
+        w1 = w_tot / 3.0
+        w2 = 2.0 * w_tot / 3.0
+        w3 = w_tot
         boundary_block = (
             "# Open non-reflecting outflow on all faces (f f f + lost ignore):\n"
             "# escaping ejecta leave cleanly instead of wrapping across periodic x/y\n"
@@ -408,8 +441,8 @@ def generate_input_deck(cfg: LammpsImpactConfig,
             "boundary        f f f"
         )
         simbox_line = (
-            f"region          simbox block {-pad:.3f} {nx + pad:.3f} "
-            f"{-pad:.3f} {ny + pad:.3f} -2.000 {z_hi_lat:.3f} units lattice"
+            f"region          simbox block {-pad_x_lo:.3f} {nx + pad_x_hi:.3f} "
+            f"{-pad_y:.3f} {ny + pad_y:.3f} -2.000 {z_hi_lat:.3f} units lattice"
         )
         lost_policy = "ignore"
     else:
@@ -440,8 +473,8 @@ create_box      2 simbox
 region          target block 0 {nx} 0 {ny} 0 {nz} units lattice
 create_atoms    1 region target
 
-# spherical projectile above the surface
-region          proj sphere {nx*a0/2.0:.3f} {ny*a0/2.0:.3f} {zc:.3f} {r_A:.3f} units box
+# spherical projectile above the surface (incidence = {cfg.angle_deg:.1f} deg from normal)
+region          proj sphere {xc:.3f} {ny*a0/2.0:.3f} {zc:.3f} {r_A:.3f} units box
 create_atoms    2 region proj
 
 mass            1 {md.mass_amu:.4f}
@@ -453,33 +486,43 @@ pair_style      {md.pair_style}
 group           gtarget type 1
 group           gproj type 2
 
-neighbor        2.0 bin
+neighbor        {cfg.neighbor_skin:.1f} bin
 neigh_modify    every 1 delay 0 check yes
 thermo_modify   lost {lost_policy}
 """
     if cfg.absorbing_boundaries:
+        z_cap = nz + 0.10
         lines += f"""
-# --- absorbing & fixed bottom/lateral boundary layers ---------------------
-# Bottom {z_fix:.2f} lattice layers are immobilised (prevents target recoil and
-# free-bottom spall reflection); a {w_abs:.2f}-cell Langevin cushion directly
-# above the bottom and along all 4 lateral walls damps incoming shock waves
-# toward {cfg.temperature:.0f} K (Kokkos GPU-native fix langevin/kk).
-region          rbottom  block 0 {nx} 0 {ny} 0 {z_fix:.2f} units lattice
-group           gbottom  region rbottom
-group           gmobile  subtract gtarget gbottom
+# --- graded 3-shell absorbing PML + outer fixed cradle --------------------
+# Outer {z_fix:.2f} lattice layers on the bottom and all 4 lateral faces are
+# immobilised (prevents target recoil/tilt on oblique impacts and eliminates
+# free-wall tensile rarefaction reflections). Directly inside sits a
+# {w_tot:.2f}-cell (~{w_tot*a0/10.0:.2f} nm) graded 3-shell Langevin PML
+# (damp = 0.30 -> 0.08 -> 0.02 ps, Kokkos GPU-native) to impedance-match and
+# absorb both normal P-waves and oblique P/S-waves without inner reflection.
+region          rcore0  block {z_fix:.2f} {nx - z_fix:.2f} {z_fix:.2f} {ny - z_fix:.2f} {z_fix:.2f} {z_cap:.2f} units lattice
+region          rcore1  block {z_fix + w1:.2f} {nx - z_fix - w1:.2f} {z_fix + w1:.2f} {ny - z_fix - w1:.2f} {z_fix + w1:.2f} {z_cap:.2f} units lattice
+region          rcore2  block {z_fix + w2:.2f} {nx - z_fix - w2:.2f} {z_fix + w2:.2f} {ny - z_fix - w2:.2f} {z_fix + w2:.2f} {z_cap:.2f} units lattice
+region          rcore3  block {z_fix + w3:.2f} {nx - z_fix - w3:.2f} {z_fix + w3:.2f} {ny - z_fix - w3:.2f} {z_fix + w3:.2f} {z_cap:.2f} units lattice
 
-region          rabs_bot block 0 {nx} 0 {ny} {z_fix:.2f} {z_fix + w_abs:.2f} units lattice
-region          rabs_x1  block 0 {w_abs:.2f} 0 {ny} {z_fix:.2f} {nz} units lattice
-region          rabs_x2  block {nx - w_abs:.2f} {nx} 0 {ny} {z_fix:.2f} {nz} units lattice
-region          rabs_y1  block 0 {nx} 0 {w_abs:.2f} {z_fix:.2f} {nz} units lattice
-region          rabs_y2  block 0 {nx} {ny - w_abs:.2f} {ny} {z_fix:.2f} {nz} units lattice
-region          rabsorb  union 5 rabs_bot rabs_x1 rabs_x2 rabs_y1 rabs_y2
-group           gabsorb  region rabsorb
-group           gabsorb  subtract gabsorb gbottom
+group           gcore0  region rcore0
+group           gcore1  region rcore1
+group           gcore2  region rcore2
+group           gcore3  region rcore3
+
+group           gfixed  subtract gtarget gcore0
+group           gmobile subtract gtarget gfixed
+group           gabs3   subtract gcore0 gcore1
+group           gabs2   subtract gcore1 gcore2
+group           gabs1   subtract gcore2 gcore3
+group           gcore0  delete
+group           gcore1  delete
+group           gcore2  delete
+group           gcore3  delete
 
 # --- minimise, then equilibrate the mobile target at {cfg.temperature:.0f} K --------------
-velocity        gbottom set 0.0 0.0 0.0
-fix             fbottom gbottom setforce 0.0 0.0 0.0
+velocity        gfixed set 0.0 0.0 0.0
+fix             ffixed gfixed setforce 0.0 0.0 0.0
 minimize        1.0e-6 1.0e-8 1000 10000
 
 velocity        gmobile create {cfg.temperature:.1f} {cfg.seed} mom yes rot yes
@@ -488,11 +531,14 @@ fix             feq gmobile nvt temp {cfg.temperature:.1f} {cfg.temperature:.1f}
 run             {n_eq}
 unfix           feq
 
-# --- impact: uniform downward velocity, NVE interior + absorbing collar ---
-velocity        gproj set 0.0 0.0 {v_Aps:.4f} units box
-velocity        gbottom set 0.0 0.0 0.0
+# --- impact: uniform velocity ({cfg.angle_deg:.1f} deg), NVE interior + graded PML --------
+reset_timestep  0
+velocity        gproj set {vx_str} 0.0 {vz_Aps:.4f} units box
+velocity        gfixed set 0.0 0.0 0.0
 fix             fnve all nve
-fix             fabsorb gabsorb langevin {cfg.temperature:.1f} {cfg.temperature:.1f} $(100.0*dt) {cfg.seed + 1}
+fix             fabs1 gabs1 langevin {cfg.temperature:.1f} {cfg.temperature:.1f} 0.300 {cfg.seed + 1}
+fix             fabs2 gabs2 langevin {cfg.temperature:.1f} {cfg.temperature:.1f} 0.080 {cfg.seed + 2}
+fix             fabs3 gabs3 langevin {cfg.temperature:.1f} {cfg.temperature:.1f} 0.020 {cfg.seed + 3}
 """
     else:
         lines += f"""
@@ -505,8 +551,8 @@ fix             feq gtarget nvt temp {cfg.temperature:.1f} {cfg.temperature:.1f}
 run             {n_eq}
 unfix           feq
 
-# --- impact: uniform downward velocity, microcanonical ensemble -----------
-velocity        gproj set 0.0 0.0 {v_Aps:.4f} units box
+# --- impact: uniform velocity ({cfg.angle_deg:.1f} deg), microcanonical ensemble -----------
+velocity        gproj set {vx_str} 0.0 {vz_Aps:.4f} units box
 fix             fnve all nve
 """
     if cfg.damping_walls:
@@ -527,25 +573,62 @@ fix             fdamp gwalls viscous {cfg.damping_gamma}
 # atoms give less. That contrast is what draws the crater.
 compute         ke all ke/atom
 compute         pe all pe/atom
-compute         coord all coord/atom cutoff {r_coord:.4f}
-compute         Tall all temp
+"""
+    if cfg.include_coord:
+        lines += f"compute         coord all coord/atom cutoff {r_coord:.4f}\n"
+    lines += f"""compute         Tall all temp
 thermo_style    custom step time temp pe ke etotal press
 thermo_modify   lost {lost_policy}
 thermo          {max(n_run // 20, 1)}
 """
     if cfg.dump_every > 0:
-        # Per-atom KE, PE and coordination are what make the trajectory
-        # *interpretable*: coordination shows lattice damage and the crater
-        # lip, and the velocities let lammps_postprocess reconstruct a local
-        # temperature (dispersion about the cell mean, not raw KE) to feed
-        # Saha. Positions alone give a pretty picture and nothing else.
-        lines += (f"dump            d1 all custom {cfg.dump_every} "
-                  f"{cfg.dump_path} id type x y z vx vy vz "
-                  f"c_ke c_pe c_coord\n"
-                  f"dump_modify     d1 sort id\n")
-    lines += f"""
-run             {n_run}
-"""
+        # Per-atom KE, PE and (optionally) coordination are what make the
+        # trajectory *interpretable*: coordination shows lattice damage and
+        # the crater lip, and the velocities let lammps_postprocess
+        # reconstruct a local temperature (dispersion about the cell mean,
+        # not raw KE) to feed Saha.
+        dump_cols = "id type x y z vx vy vz c_ke c_pe"
+        if cfg.include_coord:
+            dump_cols += " c_coord"
+        sort_line = "dump_modify     d1 sort id\n" if cfg.sort_dump else ""
+
+        if cfg.early_frames > 0:
+            # Two-stage dump: fine cadence during projectile fly-in & impact
+            # flash (with step 0 via `first yes`), then coarser cadence for
+            # long-time crown growth and droplet fragmentation.
+            v_z_abs = max(abs(vz_Aps), 1.0)
+            t_flash_ps = (z_gap + 3.0 * r_A) / v_z_abs
+            n_flash_raw = max(int(round(t_flash_ps / dt_ps)),
+                              cfg.early_frames * 20)
+            dump_early = max(n_flash_raw // cfg.early_frames, 10)
+            n_early = min(dump_early * cfg.early_frames, n_run)
+            n_late = max(n_run - n_early, 0)
+            lines += (
+                f"\n# Phase 1: projectile approach & impact flash ({cfg.early_frames} fine frames)\n"
+                f"dump            d1 all custom {dump_early} {cfg.dump_path} {dump_cols}\n"
+                f"dump_modify     d1 first yes\n"
+                f"{sort_line}"
+                f"run             {n_early}\n"
+            )
+            if n_late > 0:
+                lines += (
+                    f"\n# Phase 2: crater expansion & ejecta breakup\n"
+                    f"undump          d1\n"
+                    f"dump            d1 all custom {cfg.dump_every} {cfg.dump_path} {dump_cols}\n"
+                    f"dump_modify     d1 append yes\n"
+                    f"{sort_line}"
+                    f"run             {n_late}\n"
+                )
+        else:
+            lines += (
+                f"dump            d1 all custom {cfg.dump_every} "
+                f"{cfg.dump_path} {dump_cols}\n"
+                f"dump_modify     d1 first yes\n"
+                f"{sort_line}\n"
+                f"run             {n_run}\n"
+            )
+    else:
+        lines += f"\nrun             {n_run}\n"
     return lines
 
 
