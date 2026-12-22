@@ -78,6 +78,11 @@ if [[ -f include/parameter.h ]]; then
     sed -i -E "s/^#define[[:space:]]+SOLID[[:space:]]+.*/#define SOLID 1/" include/parameter.h
     sed -i -E "s/^#define[[:space:]]+HYDRO[[:space:]]+.*/#define HYDRO 0/" include/parameter.h
     sed -i -E "s/^#define[[:space:]]+VON_MISES_PLASTICITY[[:space:]]+.*/#define VON_MISES_PLASTICITY 1/" include/parameter.h
+    sed -i -E "s/^#define[[:space:]]+COLLINS_PLASTICITY_SIMPLE[[:space:]]+.*/#define COLLINS_PLASTICITY_SIMPLE 0/" include/parameter.h
+    sed -i -E "s/^#define[[:space:]]+COLLINS_PLASTICITY[[:space:]]+.*/#define COLLINS_PLASTICITY 0/" include/parameter.h
+    sed -i -E "s/^#define[[:space:]]+DRUCKER_PRAGER_PLASTICITY[[:space:]]+.*/#define DRUCKER_PRAGER_PLASTICITY 0/" include/parameter.h
+    sed -i -E "s/^#define[[:space:]]+MOHR_COULOMB_PLASTICITY[[:space:]]+.*/#define MOHR_COULOMB_PLASTICITY 0/" include/parameter.h
+    sed -i -E "s/^#define[[:space:]]+JC_PLASTICITY[[:space:]]+.*/#define JC_PLASTICITY 0/" include/parameter.h
     sed -i -E "s/^#define[[:space:]]+FAST_INTEGRATION_SCHEME[[:space:]]+.*/#define FAST_INTEGRATION_SCHEME 0/" include/parameter.h
     sed -i -E "s/^#define[[:space:]]+GRAVITATING_POINT_MASSES[[:space:]]+.*/#define GRAVITATING_POINT_MASSES 0/" include/parameter.h
     sed -i -E "s/^#define[[:space:]]+INTEGRATE_ENERGY[[:space:]]+.*/#define INTEGRATE_ENERGY 1/" include/parameter.h
