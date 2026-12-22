@@ -266,6 +266,23 @@ def test_idefix_defaults_to_tvd_linear_hll_and_warns_on_ppm_low_beta():
     assert any("non-TVD" in n for n in ppm.notes), ppm.notes
 
 
+def test_idefix_fig6_halfspace_oblique_plume_and_horizontal_B():
+    """2D Cartesian half-space setup reproduces Fig. 6's target surface (y=0),
+    horizontal ambient B0 parallel to the surface, and oblique 30 deg plume."""
+    cfg = fletcher_idefix_config("fig6_halfspace")
+    assert cfg.geometry == "halfspace"
+    assert cfg.plume_angle_deg == pytest.approx(30.0)
+    defs = write_definitions_hpp(cfg)
+    assert "GEOMETRY        CARTESIAN" in defs
+    assert "DIMENSIONS      2" in defs
+    ini = write_idefix_ini(cfg)
+    assert re.search(r"^X2-beg\s+reflective", ini, re.M)
+    assert "plume_angle_deg 30" in ini
+    cpp = write_setup_cpp(cfg)
+    assert "d.Ve(AX3e,k,j,i)" in cpp
+    assert "plume_angle_deg" in cpp
+
+
 def test_idefix_vtk_reader_says_what_to_do_when_it_cannot_find_idefix(
         monkeypatch, tmp_path):
     monkeypatch.delenv("IDEFIX_DIR", raising=False)
