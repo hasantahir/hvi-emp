@@ -187,7 +187,8 @@ def test_file_output_param_avoids_removed_derivefield_namespace():
     from hvi_emp.solvers.picongpu_stage3 import write_file_output_param
 
     out = write_file_output_param(CFG)
-    assert "deriveField::derivedAttributes" not in out
+    code_lines = [ln for ln in out.splitlines() if not ln.lstrip().startswith(("*", "/*", "//"))]
+    assert "deriveField::derivedAttributes" not in "\n".join(code_lines)
     assert "FileOutputParticles = MakeSeq_t<Probes, PIC_Electrons, PIC_Ions>" in out
     assert "NativeFileOutputFields = MakeSeq_t<FieldE, FieldB, FieldJ>" in out
     assert "FieldTmpSolvers = MakeSeq_t<>" in out

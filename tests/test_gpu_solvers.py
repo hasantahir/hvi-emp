@@ -824,6 +824,7 @@ def test_gpu_build_flags_admits_when_it_does_not_know_the_card():
 def test_gpu_build_flags_returns_none_with_no_nvidia_device(monkeypatch):
     import hvi_emp.doctor as D
     monkeypatch.setattr(D, "nvidia_pci_devices", lambda root=None: [])
+    monkeypatch.setattr(D, "_smi_card", lambda: None)
     assert D.gpu_build_flags() is None
 
 
