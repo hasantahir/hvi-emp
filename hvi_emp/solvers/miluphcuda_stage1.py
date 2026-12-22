@@ -369,7 +369,7 @@ def postprocess_sph_frame(pos: np.ndarray, vel: np.ndarray, mass: np.ndarray,
     vel = np.asarray(vel, dtype=np.float64)
 
     n_heavy = np.maximum(rho / mat.m_atom, 1.0)
-    # Estimate temperature [eV] from thermal energy (with solid cv below E_sub,
+    # Estimate temperature [K] from thermal energy (with solid cv below E_sub,
     # ideal monatomic gas + ionisation above E_sub).
     e_therm = np.maximum(e_int - 0.5 * mat.E_sublimation, 0.0)
     T_K = np.where(
@@ -377,16 +377,17 @@ def postprocess_sph_frame(pos: np.ndarray, vel: np.ndarray, mass: np.ndarray,
         (2.0 / 3.0) * (e_int - mat.E_sublimation) * mat.m_atom / K_B,
         e_int / max(mat.cv_solid, 100.0),
     )
-    T_eV = np.clip(T_K / (EV / K_B), 0.026, 200.0)
-    Zbar = table.zbar(n_heavy, T_eV)
-    # Self-consistent adjustment for ionisation energy & free-electron degrees of freedom
+    T_K = np.clip(T_K, 300.0, 2.0e6)
+    Zbar = table.Zbar(n_heavy, T_K)
+    # Self-consistent adjustment for free-electron degrees of freedom
     T_K = np.where(
         e_int > mat.E_sublimation,
         (2.0 / 3.0) * e_therm * mat.m_atom / (K_B * (1.0 + Zbar)),
         T_K,
     )
-    T_eV = np.clip(T_K / (EV / K_B), 0.026, 200.0)
-    Zbar = table.zbar(n_heavy, T_eV)
+    T_K = np.clip(T_K, 300.0, 2.0e6)
+    Zbar = table.Zbar(n_heavy, T_K)
+    T_eV = T_K / (EV / K_B)
     n_e = np.maximum(Zbar * n_heavy, 0.0)
 
     # Plume mask: material expanding above the target surface (y > surface_y)
