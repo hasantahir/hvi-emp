@@ -115,7 +115,7 @@ increases the ionization state in early phases of impact". Pressure
 ionisation converts energy into ionisation *while the material is still
 compressed*. That energy is not recoverable as expansion work, so it changes
 the release path in a way Saha-on-release cannot capture. This framework
-lists exactly that as a known gap (THEORY.md section 7).
+lists exactly that as a known gap (docs/physics/theory.md Sec. 6).
 
 So the honest position is: the two numbers bracket the answer, the mechanism
 that would close the gap is named and physical, and it is testable.

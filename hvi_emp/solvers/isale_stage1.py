@@ -34,7 +34,7 @@ Two pieces of Fletcher's physics are outside iSALE:
    hydrodynamics.  Use the OpenMHD bridge (`solvers.openmhd_stage2`) for
    that, initialised from the iSALE plume state.
 
-Both substitutions are documented in docs/REPLICATION_FLETCHER2021.md with
+Both substitutions are documented in docs/guides/multiphysics-waterfall.md with
 what they cost you.
 
 Equation of state -- the one real obstacle

@@ -18,7 +18,7 @@ What it does
 4.  Writes a WarpX deck for the EMP stage that ALEGRA hands to a PIC.
 
 Nothing here needs M2C, OpenMHD or WarpX installed: it generates the inputs
-and tells you what to run. See docs/REPLICATION_FLETCHER2021.md.
+and tells you what to run. See docs/guides/multiphysics-waterfall.md.
 
     python examples/07_fletcher2021_replication.py --cores 128
 """
@@ -225,7 +225,7 @@ if plt:
     print(f"\nwrote {out}")
 
 print("\n" + "=" * 78)
-print("Next steps are in docs/REPLICATION_FLETCHER2021.md:")
+print("Next steps are in docs/guides/multiphysics-waterfall.md:")
 print("  - git clone https://github.com/kevinwgy/m2c (GPLv3, no "
       "application needed)")
 print("  - M2C ships Tillotson and ANEOS, so tungsten is no longer a blocker")

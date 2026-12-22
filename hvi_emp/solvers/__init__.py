@@ -15,7 +15,7 @@ Where two codes cover one stage they are alternatives, not a pipeline: pick
 whichever suits the machine and the question.  For Stage 2, Idefix is the
 GPU-capable one and works in spherical geometry with non-ideal MHD; for
 Stage 3, PIConGPU is GPU-native with probe particles that map onto a physical
-antenna.  See docs/SOLVERS.md for the comparison.
+antenna.  See docs/guides/multiphysics-waterfall.md for the comparison.
 
 For Stage 1, M2C is the one to reach for first.  It is GPLv3 on GitHub with
 no application (iSALE needs one), it is 3-D so it can represent an oblique
@@ -543,14 +543,14 @@ def availability() -> dict:
                           "deck generation only -- " + diag["reason"]),
         "stage3_warpx": ("run in-process" if pwx else
                          "input generation only (install WarpX; "
-                         "see docs/SOLVERS.md)"),
+                         "see docs/guides/multiphysics-waterfall.md)"),
         "stage2_openmhd": "input generation only (Fortran source; "
-                          "see docs/SOLVERS.md)",
+                          "see docs/guides/multiphysics-waterfall.md)",
         "stage1_isale": "input generation only (iSALE is free to academics "
-                        "on application; see docs/REPLICATION_FLETCHER2021.md)",
+                        "on application; see docs/guides/multiphysics-waterfall.md)",
         "stage1_m2c": _m2c_status(),
         "stage2_idefix": ("input generation only (compiles the setup into "
-                          "the binary; see docs/INSTALLING_SOLVERS.md)"),
+                          "the binary; see docs/getting-started/installation.md)"),
         "stage3_picongpu": ("input generation only (compiles .param files "
                             "into the binary; openPMD readback needs "
                             + ("openpmd-api, which is installed)" if pmd

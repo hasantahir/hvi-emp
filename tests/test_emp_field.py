@@ -103,7 +103,7 @@ def test_amplitude_caveat_travels_with_the_data(sc, tmp_path):
     res = wavefront_series(sc, str(tmp_path / "w"), n_frames=2,
                            shape=(16, 16, 16), verbose=False)
     raw = Path(res["pvd"]).read_text()
-    assert "EMP_UNCERTAINTY" in raw
+    assert "docs/physics/validation.md" in raw
     assert "not simulated" in raw
     assert "184x" in EMP_VIZ_NOTICE
 

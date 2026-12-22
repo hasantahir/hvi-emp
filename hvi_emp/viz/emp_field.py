@@ -28,7 +28,7 @@ makes the picture mean less than it looks like it means:
    that appears elsewhere in this package is the resonance the WarpX bridge
    targets, not this scenario's spectral peak; do not conflate them.)
 
-2. **Amplitude.** `docs/EMP_UNCERTAINTY.md` documents a 184x bracket on the
+2. **Amplitude.** `docs/physics/validation.md` documents a 184x bracket on the
    radiated amplitude, dominated by one closure parameter. The shape of the
    pulse and its spectrum are far better constrained than its height. Colour
    scales here are therefore normalised and labelled as such by default.
@@ -54,7 +54,7 @@ __all__ = ["dipole_field_at", "wavefront_series", "pulse_figure",
 #: Burnt into every artefact this module writes.
 EMP_VIZ_NOTICE = (
     "EM far field reconstructed from the dipole model, not simulated on a "
-    "grid. Amplitude carries the 184x bracket in docs/EMP_UNCERTAINTY.md; "
+    "grid. Amplitude carries the 184x bracket in docs/physics/validation.md; "
     "shape and spectrum are better constrained than height."
 )
 
@@ -166,7 +166,7 @@ def wavefront_series(scenario, directory: str, n_frames: int = 48,
         print(f"  box +/-{r_max*100:.1f} cm, blanked inside {r_min*100:.1f} cm")
         print(f"  peak |E| in box {peak:.3e} V/m")
         print("  NOTE: amplitude carries the 184x bracket "
-              "(docs/EMP_UNCERTAINTY.md)")
+              "(docs/physics/validation.md)")
     return {"pvd": pvd, "files": files, "times": times.tolist(),
             "r_max": r_max, "r_min": r_min, "lambda": lam,
             "f_peak": f_peak, "peak_field": peak}
@@ -230,7 +230,7 @@ def pulse_figure(scenario, path: str, dpi: int = 150) -> str | None:
         f"radiated energy = {emp.energy_radiated:.3e} J",
         fontsize=10)
     fig.text(0.5, 0.005,
-             "Amplitude carries the 184x bracket in docs/EMP_UNCERTAINTY.md; "
+             "Amplitude carries the 184x bracket in docs/physics/validation.md; "
              "pulse shape and spectrum are better constrained.",
              ha="center", fontsize=7, color="0.35")
     fig.tight_layout(rect=[0, 0.02, 1, 0.97])

@@ -28,7 +28,7 @@ def test_data_and_manifest(tmp_path):
             assert p.is_file()
             assert mod._sha256(p) == sha
     br = on_disk["figures"]["closure_bracket"]["params"]
-    # the free-space debye..fletcher bracket documented in EMP_UNCERTAINTY.md
+    # the free-space debye..fletcher bracket documented in docs/physics/validation.md
     assert 100 < br["bracket_916MHz_free_space"] < 300
     assert (tmp_path / "data" / "pulse_spectrum_time.csv").is_file()
     assert (tmp_path / "data" / "pulse_spectrum_spectrum.csv").is_file()

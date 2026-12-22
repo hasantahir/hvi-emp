@@ -16,7 +16,7 @@ Work functions:
 The linear Us = c0 + s*up fit is used only up to the validity limit noted in
 `us_up_valid_to`; beyond that a warning is raised because real materials
 stiffen (electronic contributions, shell ionisation) and a tabular EOS
-(SESAME / ANEOS) should be substituted.  See `docs/THEORY.md` Sec. 2.1.
+(SESAME / ANEOS) should be substituted.  See `docs/physics/theory.md` Sec. 2.1.
 """
 
 from __future__ import annotations

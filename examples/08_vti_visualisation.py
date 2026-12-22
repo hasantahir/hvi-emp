@@ -7,7 +7,7 @@ and the slower condensate ("smoke") trailing behind it.
     python examples/08_vti_visualisation.py
     paraview vti_out/impact.pvd
 
-Read `docs/VISUALISATION.md` before presenting the images: the plume fields
+Read `docs/guides/visualization.md` before presenting the images: the plume fields
 are solved, the crater and shock front are drawn from scaling laws.
 """
 import argparse

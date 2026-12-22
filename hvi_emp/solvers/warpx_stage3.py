@@ -36,7 +36,7 @@ Execution modes
 ``write_picmi_script`` emits a self-contained Python script using the PICMI
 standard, runnable wherever the ``pywarpx`` *module* is importable.  Note
 that there is no ``pywarpx`` package on PyPI -- the module comes from a
-conda-forge, Spack, or source build of WarpX; see docs/INSTALLING_SOLVERS.md
+conda-forge, Spack, or source build of WarpX; see docs/getting-started/installation.md
 section 2.  ``write_warpx_inputs`` emits the equivalent native
 WarpX input file for the compiled executable.  ``load_warpx_probe`` reads
 the openPMD output back and returns arrays comparable with `emp.EMPResult`.

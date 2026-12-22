@@ -110,6 +110,6 @@ print(f"  EMP coupling: {min(crit_emp):.2e} kg" if crit_emp
       else "  EMP coupling: not reached in this mass range")
 print("\nCaveat: thresholds are generic (NASA-HDBK-4002A class), the standoff "
       "and\nharness geometry are assumed, and the framework's absolute EMP "
-      "amplitude is\nuncertain by ~2 orders of magnitude (see docs/THEORY.md "
+      "amplitude is\nuncertain by ~2 orders of magnitude (see docs/physics/validation.md "
       "Sec. 7). Treat this as\na structured way to bound the question, not as "
       "a root-cause determination.")

@@ -11,7 +11,7 @@ velocity: 50000.0       # m/s  -- NOTE: metres per second, not km/s
 angle_deg: 0.0         # from the surface normal
 
 eos_model: "linear"    # "tillotson", "tabular", or "auto" for high-v EOS
-expansion_model: "1T"  # "2T" is the better physics; see docs/PHYSICS_AUDIT.md
+expansion_model: "1T"  # "2T" is the better physics; see docs/physics/validation.md
 
 # Initial plume R_z/R_r. CALIBRATED, not derived: 1.0 is a fixed point of the
 # expansion equations and gives an isotropic plume, which the measured cosine
@@ -30,7 +30,7 @@ r_sensor: 0.30         # m, sensor standoff
 theta_deg: 90.0        # observation angle from the plume axis
 # Charge-separation closure -- THE dominant uncertainty in EMP amplitude.
 # "debye" is conservative, "calibrated" (xi=30) matches Close 2013, and
-# "fletcher" is aggressive (~191x above debye). See docs/EMP_UNCERTAINTY.md.
+# "fletcher" is aggressive (~191x above debye). See docs/physics/validation.md.
 closure: debye
 separation_factor: 1.0        # the O(1) coefficient xi in delta = xi * lambda_D
 ground_plane: false           # 2x conducting-panel image dipole enhancement

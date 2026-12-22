@@ -10,7 +10,7 @@ Defaults follow Fletcher (2021) Fig. 4: a 1 mm projectile (the report does
 not state the size), normal incidence, run to 12 us. The projectile defaults
 to Al rather than his W because W has no verified Tillotson constants yet,
 and a W projectile vaporises in exactly the regime where Mie-Grueneisen has
-no physics. See docs/WATERFALL.md.
+no physics. See docs/guides/multiphysics-waterfall.md.
 
 Each directory gets:
 
@@ -56,7 +56,7 @@ def main(argv=None) -> int:
     ap.add_argument("--ambient-pressure", type=float, default=None,
                     help="[Pa] ambient gas pressure; default 100 Pa. The "
                          "experiments' 1e-4 Pa is a 1e12 density contrast "
-                         "M2C does not survive (docs/M2C_FAILURE_MODES.md)")
+                         "M2C does not survive (docs/guides/troubleshooting.md)")
     ap.add_argument("--cores", type=int, default=64)
     ap.add_argument("--cells-per-radius", type=float,
                     help="resolution; cost goes as its cube in 2-D "

@@ -1329,7 +1329,7 @@ def _write_series_at(scenario, vol, times, directory: str, name: str,
         f"domain mode: {vol.domain_mode}"
         + (" (the box grows with the plume; Origin/Spacing vary per frame)"
            if vol.domain_mode == "adaptive" else "") + "\n\n"
-        "FIELD PROVENANCE (see docs/VISUALISATION.md):\n"
+        "FIELD PROVENANCE (see docs/guides/visualization.md):\n"
         + "\n".join(f"  {k:<18} {FIELD_PROVENANCE[k]}"
                      for k in written if k in FIELD_PROVENANCE))
     pvd = write_pvd(os.path.join(directory, f"{name}.pvd"), files, times,

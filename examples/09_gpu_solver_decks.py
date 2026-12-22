@@ -149,7 +149,7 @@ def main():
 Each directory has a README.txt with the full recipe, the code-unit
 conversions, and what to look for in the output.
 
-Installation for both: docs/INSTALLING_SOLVERS.md sections 3 and 4.
+Installation for both: docs/getting-started/installation.md.
 Read the configuration audit above before trusting any number that comes out.
 """)
     return 0

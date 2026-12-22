@@ -208,7 +208,7 @@ def report(log, args) -> int:
         print("       collapse arrive at the same simulated TIME or the same")
         print("       step COUNT? Time means physics; count means numerics.")
         print("    3. Only then tune the level-set reinitialisation.")
-        print("\n  See docs/M2C_FAILURE_MODES.md")
+        print("\n  See docs/guides/troubleshooting.md")
         return 2
     if v["state"] == "stalling":
         return 1

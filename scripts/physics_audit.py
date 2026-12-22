@@ -274,7 +274,7 @@ for pname, tname in (("Fe", "Al"), ("W", "Al")):
               (f"worst abs error {worst:.2e} in Zbar at n={where[0]:.2e} "
                f"T={where[1]:.3f}eV -- this is the pressure-ionisation step, "
                f"not interpolation: refining the grid does not reduce it. "
-               f"See docs/PHYSICS_AUDIT.md" if where else ""),
+               f"See docs/physics/validation.md" if where else ""),
               severe=False)
 
 # The step itself. It is a property of the ionisation model, not of the

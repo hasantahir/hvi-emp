@@ -255,7 +255,7 @@ def fig_pulse_spectrum():
     cols_f = {"f_Hz": e.f, "abs_E_spec": np.abs(e.E_spec), "psd": e.psd}
     # Same definition as EMPResult.summary(): the maximum of the energy
     # spectral density. The spectrum above ~200 MHz is a plateau set by the
-    # time grid (docs/EMP_UNCERTAINTY.md); do not read a peak off |E(f)|.
+    # time grid (docs/physics/validation.md); do not read a peak off |E(f)|.
     f_peak = float(e.f[np.argmax(e.psd)])
     low = (e.f > 0) & (e.f < F_RESOLVED)
     f_peak_low = float(e.f[low][np.argmax(e.psd[low])])

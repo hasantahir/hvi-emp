@@ -236,7 +236,7 @@ def report(results) -> str:
     if blocked:
         lines.append("")
         lines.append("  blocked stages need a solver installed -- see "
-                     "docs/INSTALLING_SOLVERS.md")
+                     "docs/getting-started/installation.md")
     return "\n".join(lines)
 
 

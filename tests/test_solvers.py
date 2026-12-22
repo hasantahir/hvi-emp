@@ -823,7 +823,7 @@ def test_conda_forge_warpx_is_not_advertised_as_a_gpu_build():
     someone a day before they discover the build cannot use their card.
     """
     root = Path(__file__).resolve().parents[1]
-    for name in ("docs/INSTALLING_SOLVERS.md", "docs/WORKSTATION_QUICKSTART.md"):
+    for name in ("docs/getting-started/installation.md",):
         text = (root / name).read_text(encoding="utf-8")
         assert "conda-forge" in text and "warpx" in text.lower(), name
         assert ("CPU only" in text or "CPU-only" in text), (

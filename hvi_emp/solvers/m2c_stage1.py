@@ -17,7 +17,7 @@ It closes three gaps at once, which is unusual enough to be worth stating.
 2. **Oblique incidence.** `hvi_emp`'s reduced chain turns `angle_deg` into
    `v cos(theta)` and is otherwise identical -- the plume stays axisymmetric
    about the surface normal at every angle and never becomes downrange
-   directed (see `docs/THEORY.md`). M2C is 3-D Cartesian, so an oblique
+   directed (see `docs/physics/theory.md`). M2C is 3-D Cartesian, so an oblique
    impact is a geometry change rather than a modelling impossibility.
 
 3. **The two open physics tasks.** M2C ships Tillotson and
@@ -1835,7 +1835,7 @@ Reading the output back
 
 M2C stops at the plasma state. Charge separation and the radiated field
 remain hvi_emp Stage 3 (emp.py) or a PIC run (picongpu_stage3) -- see
-docs/EMP_UNCERTAINTY.md for why that last step is the uncertain one.
+docs/physics/validation.md for why that last step is the uncertain one.
 """)
     return {"paths": paths, "command": build_command(cores),
             "estimate": est, "notes": list(cfg.notes)}

@@ -138,7 +138,7 @@ def main(argv=None) -> int:
         print("  generation is. `--list-quality` has the table.")
 
     print("\nThe plume is solved. The crater and shock are DRAWN from the")
-    print("model's scaling laws -- see docs/VISUALISATION.md before using")
+    print("model's scaling laws -- see docs/guides/visualization.md before using")
     print("any of this as evidence of a computed crater.")
     return 0
 

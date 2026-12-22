@@ -22,7 +22,7 @@ Quick start
 >>> print(sc.summary())
 
 Everything is SI internally.  Every stage exposes its assumptions as named
-parameters; see `docs/THEORY.md` for the derivations and the validity limits.
+parameters; see `docs/physics/theory.md` for the derivations and the validity limits.
 """
 
 from .constants import *                     # noqa: F401,F403

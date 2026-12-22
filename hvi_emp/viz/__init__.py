@@ -13,7 +13,7 @@ files plus a `.pvd` collection, openable directly in ParaView or VisIt.
 No dependencies beyond NumPy: the VTK XML format is written directly, with
 raw appended binary payloads (so the files are compact and load fast).
 
-**What is solved and what is drawn.**  Read `docs/VISUALISATION.md` before
+**What is solved and what is drawn.**  Read `docs/guides/visualization.md` before
 presenting these images.  The plume fields (density, temperature, ionisation,
 velocity) come from the Stage-2 ODE and are as good as the model.  The shock
 front in the target, the crater and the condensate cloud are *rendered from

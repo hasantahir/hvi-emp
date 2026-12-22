@@ -8,7 +8,7 @@ with ALEGRA-MHD that a **diamagnetic cavity** forms: the conducting plume
 expels the background field, the cavity grows until the magnetic pressure
 B^2/2mu0 balances the plume ram pressure, then collapses -- a genuine
 low-frequency electromagnetic emission mechanism entirely absent from the
-reduced chain (THEORY.md Sec. 7.2, gap #4).  This is a classic MHD problem
+reduced chain (docs/physics/theory.md Sec. 6, gap #4).  This is a classic MHD problem
 (it is the same physics as the AMPTE barium releases).
 
 OpenMHD (S. Zenitani, https://github.com/zenitani/OpenMHD) is an open-source
@@ -467,7 +467,7 @@ def write_fletcher_mhd_cases(directory: str, exp=None) -> dict:
                      "initialised from the plume state, so the crater itself\n"
                      "is not in the MHD run. That is the same decomposition\n"
                      "Fletcher avoids by using ALEGRA-MHD for both at once --\n"
-                     "see docs/REPLICATION_FLETCHER2021.md.\n")
+                     "see docs/guides/multiphysics-waterfall.md.\n")
         out[case] = {"dir": sub, "config": cfg,
                      "cavity": cavity_estimates(
                          0.5 * cfg.rho_plume * (4/3) * np.pi * cfg.R0**3

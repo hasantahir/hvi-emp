@@ -298,7 +298,7 @@ class TestReport:
         assert "re-run" in report([StageResult("a", "submitted")])
 
     def test_blocked_work_points_at_the_install_doc(self):
-        assert "INSTALLING_SOLVERS" in report([StageResult("a", "blocked")])
+        assert "getting-started/installation.md" in report([StageResult("a", "blocked")])
 
 
 # ---------------------------------------------------------------------------

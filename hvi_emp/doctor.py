@@ -811,7 +811,7 @@ def report(skip_self_test: bool = False) -> int:
   python -m hvi_emp validate                   # 36 published-data checks
   python scripts/benchmark.py                  # where the time goes here
 
-  config-driven runs (docs/WORKFLOW.md):
+  config-driven runs (docs/guides/reduced-model.md):
   python -m hvi_emp.run --print-config         # resolve + validate, run nothing
   python -m hvi_emp.run sweep=velocity         # a sweep, across every core""")
     from .cluster import scheduler_available
@@ -871,7 +871,7 @@ def report(skip_self_test: bool = False) -> int:
             # conda-forge's warpx is CPU-only; CUDA needs Spack or CMake.
             how = ("spack install warpx +python compute=cuda   # GPU build\n"
                    "      (conda-forge's warpx package is CPU-only -- "
-                   "see docs/INSTALLING_SOLVERS.md §2)")
+                   "see docs/getting-started/installation.md)")
         else:
             # A GPU is present but spack is not. Printing the spack command
             # alone sends the reader to "command not found"; lead with the
@@ -885,7 +885,7 @@ def report(skip_self_test: bool = False) -> int:
                    "        . ~/spack/share/spack/setup-env.sh\n"
                    "        spack install warpx +python compute=cuda\n"
                    "      (conda-forge's warpx is CPU-only -- "
-                   "docs/INSTALLING_SOLVERS.md §2. The CPU build above is "
+                   "docs/getting-started/installation.md. The CPU build above is "
                    "enough to run and validate the Stage-3 decks.)")
         todo.append(("WarpX PIC (Stage 3)", how))
     if not os.environ.get("IDEFIX_DIR"):
@@ -900,11 +900,11 @@ def report(skip_self_test: bool = False) -> int:
                          "particles for the antenna",
                          "git clone https://github.com/"
                          "ComputationalRadiationPhysics/picongpu.git\n"
-                         "      see docs/INSTALLING_SOLVERS.md section 4"))
+                         "      see docs/getting-started/installation.md"))
     if not (shutil.which("paraview") or shutil.which("pvpython")):
         todo.append(("ParaView, to view the .vti output",
                      pm.install("paraview") if pm.name
-                     else "see docs/INSTALLING_SOLVERS.md section 7"))
+                     else "see docs/getting-started/installation.md"))
     # Package-manager advice last, and only when it changes what to do.
     # Three cases, three different truths:
     #   nothing installed -> several rows above cannot be actioned at all

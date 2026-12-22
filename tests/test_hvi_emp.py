@@ -1040,7 +1040,7 @@ def test_field_is_exactly_linear_in_the_separation_factor():
     """Linearity is why one measurement determines xi with no fit freedom.
 
     If this ever stops holding, the calibration argument in
-    docs/EMP_UNCERTAINTY.md is void.
+    docs/physics/validation.md is void.
     """
     E = []
     for xi in (1.0, 2.0, 4.0):

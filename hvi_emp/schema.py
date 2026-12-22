@@ -454,7 +454,7 @@ def _check_scenario_fields(d: dict) -> dict:
             f"closure must be 'debye' (conservative), 'calibrated' (xi=30 "
             f"from Close 2013) or 'fletcher' (aggressive), got "
             f"{d['closure']!r}. These differ by ~191x in EMP amplitude -- "
-            f"see docs/EMP_UNCERTAINTY.md before choosing.")
+            f"see docs/physics/validation.md before choosing.")
     b0 = d.get("B0")
     if b0 is not None and not (0.0 <= b0 <= 10.0):
         raise ConfigError(

@@ -458,7 +458,7 @@ def partition_energy(mat: Material, E_specific: float, rho: float,
       * translational energy 3/2 kT of heavies *and* electrons.
     Radiative losses and electronic excitation are neglected; both are small
     for the ~microsecond, optically-thin conditions of interest but see
-    docs/THEORY.md Sec. 3.4 for the validity bound.
+    docs/physics/theory.md Sec. 2.4 for the validity bound.
     """
     n_h = rho / mat.m_atom
     E_per_atom = E_specific * mat.m_atom
@@ -603,7 +603,7 @@ def coupling_parameter(n_e: float, T_eV: float) -> float:
     """Plasma coupling parameter Gamma = E_Coulomb / E_thermal.
 
     Gamma >> 1 is a strongly coupled plasma where the ideal Saha treatment and
-    the Coulomb-collision formulary both break down (see THEORY.md Sec. 3.5).
+    the Coulomb-collision formulary both break down (see docs/physics/theory.md Sec. 2.4).
     """
     if n_e <= 0 or T_eV <= 0:
         return np.inf

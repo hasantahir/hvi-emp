@@ -402,7 +402,7 @@ do_warpx() {
         ok "pywarpx already importable"; SKIPPED+=(warpx); return 0
     fi
     say "  Note: the conda-forge package is CPU-only (feedstock issue 89)."
-    say "  For a CUDA build use Spack or CMake -- docs/INSTALLING_SOLVERS.md section 2."
+    say "  For a CUDA build use Spack or CMake -- docs/getting-started/installation.md."
     say "  There is NO pywarpx package on PyPI; pip install pywarpx returns 404."
     pkg_install warpx "import pywarpx"
 }

@@ -183,7 +183,7 @@ def cmd_sweep(args) -> int:
     if good.sum() >= 3:
         beta = np.polyfit(np.log(v[good]), np.log(res["Q_frozen"][good]), 1)[0]
         print(f"\nasymptotic charge-yield exponent beta = {beta:.2f} "
-              "(measured 3.4-3.5; see docs/THEORY.md Sec. 6 for why this is "
+              "(measured 3.4-3.5; see docs/physics/validation.md for why this is "
               "range- and definition-dependent)")
     if args.json:
         with open(args.json, "w") as fh:

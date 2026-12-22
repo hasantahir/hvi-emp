@@ -573,7 +573,7 @@ def _target_block() -> str:
 #
 # ILLUSTRATIVE. The reduced chain does not solve the solid target: the crater
 # grows as sqrt(t) to a Cour-Palais radius and the shock is the model's own
-# decay law on a hemisphere at Us*t. See docs/VISUALISATION.md. For a solved
+# decay law on a hemisphere at Us*t. See docs/guides/visualization.md. For a solved
 # crater, run M2C and point this script at its output.
 # ---------------------------------------------------------------------------
 if MATERIAL in available:
