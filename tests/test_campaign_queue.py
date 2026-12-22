@@ -51,7 +51,16 @@ def test_dag_dependency_waits_and_blocks_on_failure():
     )
     assert dec == "block" and "failed" in reason
 
+    c = cq.Job(id="c", cmd="true", after=["b"], allow_failed_dep=True)
+    b.status = "blocked"
+    dec, _ = cq.evaluate_readiness(
+        c, {"a": a, "b": b, "c": c}, _sysinfo(),
+        max_cpus=24, min_free_gb=20.0, running_jobs=[]
+    )
+    assert dec == "run"
+
     a.status = "done"
+    b.status = "pending"
     dec, _ = cq.evaluate_readiness(
         b, by_id, _sysinfo(), max_cpus=24, min_free_gb=20.0, running_jobs=[]
     )

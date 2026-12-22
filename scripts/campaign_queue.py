@@ -300,7 +300,7 @@ def evaluate_readiness(
         if dep.status in ("failed", "blocked", "cancelled") and not job.allow_failed_dep:
             return ("block", f"upstream '{dep_id}' is {dep.status}")
         if dep.status != "done" and not (
-            job.allow_failed_dep and dep.status in ("failed", "done")
+            job.allow_failed_dep and dep.status in ("failed", "blocked", "cancelled", "done")
         ):
             return ("wait", f"waiting for '{dep_id}' ({dep.status})")
 
