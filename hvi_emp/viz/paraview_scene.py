@@ -734,11 +734,7 @@ print("%d timesteps" % len(times))
 view = GetActiveViewOrCreate("RenderView")
 view.ViewSize = {resolution}
 view.UseColorPaletteForBackground = 0
-view.Background = [0.05, 0.06, 0.09]         # deep slate: crisp metallic contrast
-_try("gradient background", lambda: (
-    setattr(view, "BackgroundColorMode", "Gradient"),
-    setattr(view, "Background2", [0.01, 0.01, 0.02])))
-view.OrientationAxesVisibility = 1
+{bg_block}
 view.OrientationAxesLabelColor = [0.85, 0.87, 0.92]
 
 # -------------------------------------------------------------------------
@@ -829,12 +825,7 @@ atoms.UpdatePipeline()
 b = atoms.GetDataInformation().GetBounds()
 cx, cy, cz = 0.5*(b[0]+b[1]), 0.5*(b[2]+b[3]), 0.5*(b[4]+b[5])
 reach = max(b[1]-b[0], b[3]-b[2], b[5]-b[4])
-view.CameraFocalPoint = [cx, cy, cz]
-view.CameraPosition = [cx + 2.1*reach, cy - 1.35*reach, cz + 0.75*reach]
-view.CameraViewUp = [0.0, 0.0, 1.0]
-ResetCamera()
-view.CameraFocalPoint = [cx, cy, cz]
-view.CameraPosition = [cx + 2.1*reach, cy - 1.35*reach, cz + 0.75*reach]
+{camera_block}
 _try("clip range", lambda: view.ResetCameraClippingRange())
 scene.AnimationTime = times[0]
 Render()
@@ -899,6 +890,7 @@ def write_particle_scene_script(atoms_pvd: str, out_path: str,
                                 colour_by: str = "T_eV",
                                 preset: str = "talk",
                                 point_size: float = 2.0,
+                                camera: str = "oblique",
                                 movie_path: str | None = None,
                                 state_path: str | None = None) -> str:
     """A scene for per-atom MD data: the dust cloud, optionally over plasma.
@@ -924,15 +916,55 @@ def write_particle_scene_script(atoms_pvd: str, out_path: str,
         and needs `convert_dump(..., fragments=True)`.
     point_size : float
         Gaussian radius. Larger reads better from the back of a room.
+    camera : {"oblique", "fraunhofer"}
+        ``oblique`` gives the 3/4 crater view; ``fraunhofer`` puts a thin
+        plate vertically down the center of a pure black 16:9 frame with
+        front ejecta spraying left (+z) and rear perforation debris cloud
+        exploding right (-z).
     """
     if preset not in PRESETS:
         raise KeyError(f"unknown preset {preset!r}; have {sorted(PRESETS)}")
+    if camera not in ("oblique", "fraunhofer"):
+        raise ValueError(f"camera must be 'oblique' or 'fraunhofer', got {camera!r}")
     p = PRESETS[preset]
     if state_path is None:
         state_path = os.path.splitext(out_path)[0] + ".pvsm"
     here = os.path.dirname(os.path.abspath(out_path)) or "."
     style = PARTICLE_STYLE.get(colour_by, {
         "preset": "Inferno (matplotlib)", "title": colour_by, "log": False})
+
+    if camera == "fraunhofer":
+        bg_block = (
+            "view.Background = [0.0, 0.0, 0.0]            # jet-black Fraunhofer vacuum\n"
+            "view.OrientationAxesVisibility = 0"
+        )
+        camera_block = (
+            "# Fraunhofer EMI side-on vertical-plate telephoto view: +z (front ejecta) left,\n"
+            "# vertical plate centered, -z (rear perforation debris cloud) right.\n"
+            "view.CameraViewAngle = 26.0\n"
+            "view.CameraFocalPoint = [cx, cy, cz]\n"
+            "view.CameraPosition = [cx, cy - 2.45*reach, cz]\n"
+            "view.CameraViewUp = [1.0, 0.0, 0.0]\n"
+            "ResetCamera()\n"
+            "view.CameraFocalPoint = [cx, cy, cz]\n"
+            "view.CameraPosition = [cx, cy - 2.45*reach, cz]"
+        )
+    else:
+        bg_block = (
+            "view.Background = [0.05, 0.06, 0.09]         # deep slate: crisp metallic contrast\n"
+            "_try(\"gradient background\", lambda: (\n"
+            "    setattr(view, \"BackgroundColorMode\", \"Gradient\"),\n"
+            "    setattr(view, \"Background2\", [0.01, 0.01, 0.02])))\n"
+            "view.OrientationAxesVisibility = 1"
+        )
+        camera_block = (
+            "view.CameraFocalPoint = [cx, cy, cz]\n"
+            "view.CameraPosition = [cx + 2.1*reach, cy - 1.35*reach, cz + 0.75*reach]\n"
+            "view.CameraViewUp = [0.0, 0.0, 1.0]\n"
+            "ResetCamera()\n"
+            "view.CameraFocalPoint = [cx, cy, cz]\n"
+            "view.CameraPosition = [cx + 2.1*reach, cy - 1.35*reach, cz + 0.75*reach]"
+        )
 
     text = _PARTICLE_TEMPLATE.format(
         script=os.path.basename(out_path),
@@ -942,6 +974,8 @@ def write_particle_scene_script(atoms_pvd: str, out_path: str,
         array=colour_by,
         withgrid=(", plasma volume behind" if grid_pvd else ""),
         resolution=_fmt_list(p["resolution"]),
+        bg_block=bg_block,
+        camera_block=camera_block,
         radius=float(point_size),
         style_dict=style,
         style_title=style["title"],
