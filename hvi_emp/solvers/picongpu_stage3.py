@@ -1217,7 +1217,12 @@ def compare_with_reduced_emp(ts: dict, emp_result) -> dict:
     E = np.linalg.norm(np.atleast_2d(ts["E"]), axis=-1)
     t = ts["t"]
     peak_pic = float(np.max(E))
-    peak_red = float(np.max(np.abs(np.asarray(emp_result.E_field))))
+    if hasattr(emp_result, "E_t"):
+        peak_red = float(np.max(np.abs(np.asarray(emp_result.E_t))))
+    elif hasattr(emp_result, "peak_field"):
+        peak_red = float(emp_result.peak_field)
+    else:
+        peak_red = float(np.max(np.abs(np.asarray(emp_result.E_field))))
 
     f_pic = np.nan
     if t.size > 3:

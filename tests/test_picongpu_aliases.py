@@ -192,3 +192,30 @@ def test_file_output_param_avoids_removed_derivefield_namespace():
     assert "NativeFileOutputFields = MakeSeq_t<FieldE, FieldB, FieldJ>" in out
     assert "FieldTmpSolvers = MakeSeq_t<>" in out
     assert "FileOutputFields = MakeSeq_t<NativeFileOutputFields, FieldTmpSolvers>" in out
+
+
+def test_compare_with_reduced_emp_accepts_real_emp_result():
+    """EMPResult exposes E_t and peak_field (not E_field)."""
+    import numpy as np
+    from hvi_emp.emp import EMPResult
+    from hvi_emp.solvers.picongpu_stage3 import compare_with_reduced_emp
+
+    t = np.linspace(0.0, 2.5e-9, 64)
+    E_vec = np.zeros((64, 3))
+    E_vec[:, 0] = 2.0 * np.sin(2.0 * np.pi * 916e6 * t)
+    emp = EMPResult(
+        f=np.array([916e6]),
+        E_spec=np.array([1.0 + 0j]),
+        t=t,
+        E_t=np.array([0.5, -1.0, 0.25]),
+        B_t=np.zeros(3),
+        r_sensor=0.30,
+        theta_deg=90.0,
+        sources=[],
+        energy_radiated=0.0,
+        peak_field=1.0,
+    )
+    res = compare_with_reduced_emp({"t": t, "E": E_vec}, emp)
+    assert res["E_peak_reduced"] == 1.0
+    assert abs(res["ratio"] - 2.0) < 0.05
+    assert res["f_peak_picongpu"] > 0.0
