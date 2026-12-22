@@ -158,10 +158,14 @@ def _material_block(mat_id: int, mat: Material, til: TillotsonParams,
         ID = {mat_id};
         name = "{mat.name}";
         # Verified Tillotson EOS ({til.source})
+        sml = {cfg.smoothing_length:.6e};
         interactions = 30;
         artificial_viscosity = {{ alpha = {cfg.artificial_alpha:.3g}; beta = {cfg.artificial_beta:.3g}; }};
         eos = {{
             type = 2;   # Tillotson EOS in miluphcuda (SI units)
+            shear_modulus = {strength['shear_modulus']:.6e};
+            bulk_modulus = {til.A:.6e};
+            yield_stress = {strength['yield_stress']:.6e};
             till_rho_0 = {til.rho0:.6e};
             till_A = {til.A:.6e};
             till_B = {til.B:.6e};
@@ -172,9 +176,7 @@ def _material_block(mat_id: int, mat: Material, til: TillotsonParams,
             till_b = {til.b:.6g};
             till_alpha = {til.alpha:.6g};
             till_beta = {til.beta:.6g};
-            shear_modulus = {strength['shear_modulus']:.6e};
-            yield_stress = {strength['yield_stress']:.6e};
-            rho_limit = {0.01 * til.rho0:.6e};
+            rho_limit = 0.0;
         }};
     }}"""
 
@@ -213,9 +215,11 @@ def generate_initial_particles(cfg: MiluphCUDAConfig,
     the surface, shifted uprange so its velocity vector
     ``v = (v*sin(theta), -v*cos(theta), 0)`` strikes the origin ``(0, 0)``.
 
-    Columns written in ``miluphcuda`` ASCII input format (2D / 3D):
-      2D: ``x y vx vy mass rho e mat_id sml``
-      3D: ``x y z vx vy vz mass rho e mat_id sml``
+    Columns written in ``miluphcuda`` ASCII input format (``SOLID=1``,
+    ``INTEGRATE_DENSITY=1``, ``INTEGRATE_ENERGY=1``,
+    ``READ_INITIAL_SML_FROM_PARTICLE_FILE=1``, verified against ``src/io.cu``):
+      2D (13 cols): ``x y vx vy mass rho e sml mat_id Sxx Sxy Syx Syy``
+      3D (20 cols): ``x y z vx vy vz mass rho e sml mat_id Sxx ... Szz``
     """
     dx = cfg.spacing
     h = cfg.smoothing_length
@@ -280,8 +284,12 @@ def generate_initial_particles(cfg: MiluphCUDAConfig,
     sml = np.full(pos.shape[0], h, dtype=np.float64)
 
     if path:
-        cols = np.column_stack([pos, vel, mass, rho, e_int, mat_id, sml])
-        fmt = (["%.8e"] * (2 * cfg.dim) + ["%.8e", "%.8e", "%.8e", "%d", "%.8e"])
+        n_stress = cfg.dim * cfg.dim
+        stress_zeros = np.zeros((pos.shape[0], n_stress), dtype=np.float64)
+        cols = np.column_stack([pos, vel, mass, rho, e_int, sml, mat_id, stress_zeros])
+        fmt = (["%.8e"] * (2 * cfg.dim)
+               + ["%.8e", "%.8e", "%.8e", "%.8e", "%d"]
+               + ["%.1f"] * n_stress)
         np.savetxt(path, cols, fmt=" ".join(fmt))
 
     return {
@@ -315,6 +323,9 @@ def write_problem_directory(cfg: MiluphCUDAConfig, directory: str) -> dict:
     run_script = f"""#!/usr/bin/env bash
 set -euo pipefail
 MILUPH="${{MILUPHCUDA_BIN:-$HOME/src/miluphcuda/miluphcuda}}"
+if [[ ! -x "$MILUPH" && -x "$HOME/src/miluphcuda/build/miluphcuda" ]]; then
+    MILUPH="$HOME/src/miluphcuda/build/miluphcuda"
+fi
 if [[ ! -x "$MILUPH" ]]; then
     echo "miluphcuda binary not found at $MILUPH (run scripts/install_miluphcuda.sh)" >&2
     exit 1
@@ -428,11 +439,38 @@ def postprocess_sph_frame(pos: np.ndarray, vel: np.ndarray, mass: np.ndarray,
     }
 
 
+def load_miluphcuda_ascii(path: str, dim: int = 2) -> dict:
+    """Load a ``miluphcuda`` ASCII output snapshot (``impact.0001`` ...).
+
+    Matches ``write_particles_to_file`` in ``src/io.cu`` for ``SOLID=1``,
+    ``INTEGRATE_ENERGY=1``:
+      ``x [y [z]] vx [vy [vz]] m rho e h noi materialId p local_strain S...``
+    """
+    arr = np.loadtxt(path, dtype=np.float64)
+    if arr.ndim == 1:
+        arr = arr[None, :]
+    d = int(dim)
+    pos = arr[:, 0:d]
+    vel = arr[:, d:2 * d]
+    mass = arr[:, 2 * d]
+    rho = arr[:, 2 * d + 1]
+    e_int = arr[:, 2 * d + 2]
+    sml = arr[:, 2 * d + 3]
+    noi = arr[:, 2 * d + 4].astype(np.int32)
+    mat_id = arr[:, 2 * d + 5].astype(np.int32)
+    p = arr[:, 2 * d + 6] if arr.shape[1] > 2 * d + 6 else np.zeros_like(rho)
+    return {
+        "pos": pos, "vel": vel, "mass": mass, "rho": rho, "e_int": e_int,
+        "sml": sml, "noi": noi, "mat_id": mat_id, "pressure": p,
+    }
+
+
 __all__ = [
     "MiluphCUDAConfig",
     "SOLID_STRENGTH_PA",
     "write_material_cfg",
     "generate_initial_particles",
     "write_problem_directory",
+    "load_miluphcuda_ascii",
     "postprocess_sph_frame",
 ]

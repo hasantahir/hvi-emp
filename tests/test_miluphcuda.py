@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from hvi_emp.solvers.miluphcuda_stage1 import (
     MiluphCUDAConfig,
     generate_initial_particles,
+    load_miluphcuda_ascii,
     postprocess_sph_frame,
     write_material_cfg,
     write_problem_directory,
@@ -71,6 +72,22 @@ def test_miluphcuda_write_problem_directory(tmp_path):
     for name in ("material.cfg", "impact.0000", "run.sh", "README.txt"):
         p = Path(res["paths"][name])
         assert p.is_file() and p.stat().st_size > 0, name
+    # Verify exact miluphcuda 2D SOLID ASCII column layout (13 cols: x y vx vy m rho e h mat_id S[4])
+    arr = np.loadtxt(res["paths"]["impact.0000"])
+    assert arr.shape == (res["particles"]["n_total"], 13)
+    assert set(arr[:, 8].astype(int).tolist()) == {0, 1}
+
+
+def test_miluphcuda_load_ascii(tmp_path):
+    # Synthetic 2D output line: x y vx vy m rho e h noi mat_id p local_strain S[4]
+    row = [1e-5, 2e-5, 1.5e4, 2.5e4, 1e-12, 10.0, 4e7, 5e-6, 28, 1, 1e7, 0.1, 0, 0, 0, 0]
+    p = tmp_path / "impact.0001"
+    p.write_text(" ".join(str(x) for x in row) + "\n")
+    snap = load_miluphcuda_ascii(str(p), dim=2)
+    assert snap["pos"].shape == (1, 2)
+    assert np.isclose(snap["rho"][0], 10.0)
+    assert np.isclose(snap["e_int"][0], 4e7)
+    assert snap["noi"][0] == 28 and snap["mat_id"][0] == 1
 
 
 def test_miluphcuda_postprocess_infers_plasma_and_writes_vtp(tmp_path):
