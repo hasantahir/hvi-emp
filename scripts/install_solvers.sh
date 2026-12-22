@@ -513,10 +513,10 @@ do_idefix() {
         run git -C "$dir" submodule update --init --recursive
     fi
 
-    # Idefix's pinned Kokkos submodule (< 4.5) predates Blackwell (sm_100/sm_120)
-    # and rejects or miscompiles -DKokkos_ARCH_BLACKWELL120=ON on RTX 50-series
-    # GPUs. Bump src/kokkos to 4.7.04 (keeps Kokkos 4.x View compatibility with
-    # Idefix while supporting CUDA 12.8+/13.x and Blackwell).
+    # Idefix's pinned Kokkos submodule (<= 4.5) predates Blackwell (sm_100/sm_120)
+    # and aborts at runtime on cc 12.0 ("Unknown device in cuda warp per sm
+    # allocation granularity"). Bump src/kokkos to 4.7.04 (keeps Kokkos 4.x View
+    # compatibility with Idefix while supporting CUDA 12.8+/13.x and Blackwell).
     local cc=""
     if have nvidia-smi; then
         cc="$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -1 | tr -d '[:space:]')"
@@ -568,7 +568,7 @@ do_idefix() {
     say "      cmake \$IDEFIX_DIR -DIdefix_MHD=ON -DKokkos_ENABLE_CUDA=ON \\"
     say "            -DKokkos_ARCH_<YOURARCH>=ON -DCMAKE_POLICY_VERSION_MINIMUM=3.5"
     say "      python -m hvi_emp doctor   # prints the right arch for your card"
-    say "  Note: Blackwell GPUs (RTX 50-series, cc >= 10.0) require src/kokkos >= 4.5"
+    say "  Note: Blackwell GPUs (RTX 50-series, cc >= 10.0) require src/kokkos >= 4.7"
     say "        (handled above via tag 4.7.04) and CUDA >= 12.8."
 }
 

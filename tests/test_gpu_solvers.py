@@ -247,6 +247,23 @@ def test_idefix_problem_directory_is_complete(tmp_path):
         p = Path(out["paths"][name])
         assert p.is_file() and p.stat().st_size > 0, name
     assert "cmake $IDEFIX_DIR" in out["cmake"]
+    assert "4.7.04" in Path(out["paths"]["README.txt"]).read_text()
+
+
+def test_idefix_defaults_to_tvd_linear_hll_and_warns_on_ppm_low_beta():
+    """High-contrast low-beta spherical cavities NaN at the polar axis under
+    4th-order Parabolic (PPM) + HLLD; default to positivity-preserving
+    Linear + HLL + CFL=0.25 and warn when Parabolic is requested."""
+    cfg = fletcher_idefix_config("fig6_parallel")
+    assert cfg.reconstruction == "Linear"
+    assert cfg.solver == "hll"
+    assert cfg.cfl == pytest.approx(0.25)
+    ini = write_idefix_ini(cfg)
+    assert re.search(r"^solver\s+hll\b", ini, re.M)
+    assert re.search(r"^nstages\s+2\b", ini, re.M)
+
+    ppm = fletcher_idefix_config("fig6_parallel", reconstruction="Parabolic")
+    assert any("non-TVD" in n for n in ppm.notes), ppm.notes
 
 
 def test_idefix_vtk_reader_says_what_to_do_when_it_cannot_find_idefix(
