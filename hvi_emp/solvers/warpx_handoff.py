@@ -388,17 +388,16 @@ Scheme: {scheme}
 {notes}
 """
 import numpy as np
-from pywarpx import picmi
+from pywarpx import boundary, particle_containers, picmi
 
 # ---- choices most likely to need changing on a given WarpX build ---------
-SCHEME = "{scheme}"            # "explicit" or "implicit" (theta, Picard)
-# Fields: "none" is the axis; "open" is WarpX's absorbing PML; "dirichlet"
-# is a conducting wall (PEC) for the EM solver -- the target surface. If
-# this WarpX rejects open boundaries in RZ with the Yee solver, switch the
-# open entries to its absorbing alternative (absorbing_silver_mueller in a
-# native inputs file).
-FIELD_LO = ["none", "open"]        # [r_min (axis), z_min]
-FIELD_HI = ["open", "dirichlet"]   # [r_max, z_max = target surface]
+SCHEME = "{scheme}"            # "explicit" or "implicit" (theta, Newton-GMRES)
+# WarpX FDTD / Theta-Implicit in RZ forbids PML ("open"); use Silver-Mueller
+# absorbing boundaries on open sides and PEC ("pec") on the target wall (z_hi).
+FIELD_LO = ["none", "dirichlet"]       # PICMI placeholder (overridden below)
+FIELD_HI = ["dirichlet", "dirichlet"]  # PICMI placeholder (overridden below)
+WARPX_FIELD_LO = ["none", "absorbing_silver_mueller"]
+WARPX_FIELD_HI = ["absorbing_silver_mueller", "pec"]
 PART_LO = ["none", "absorbing"]
 PART_HI = ["absorbing", "absorbing"]
 # ---------------------------------------------------------------------------
@@ -421,9 +420,13 @@ ions = picmi.Species(name="ions", charge={Zi:.6f} * picmi.constants.q_e,
 
 kw = {{}}
 if SCHEME == "implicit":
+    # Newton-GMRES converges unconditionally for omega_pe * dt > 1 (Picard
+    # enters a period-2 limit cycle when omega_pe * dt >= 1).
     kw["warpx_evolve_scheme"] = picmi.ThetaImplicitEMEvolveScheme(
-        nonlinear_solver=picmi.PicardNonlinearSolver(
-            max_iterations=25, relative_tolerance=1.0e-8),
+        nonlinear_solver=picmi.NewtonNonlinearSolver(
+            max_iterations=20, relative_tolerance=1.0e-6,
+            linear_solver=picmi.GMRESLinearSolver(
+                max_iterations=40, relative_tolerance=1.0e-4)),
         theta=0.5)
 
 sim = picmi.Simulation(solver=solver, time_step_size={dt:.9e},
@@ -437,12 +440,15 @@ sim.add_diagnostic(picmi.FieldDiagnostic(
     warpx_format="openpmd"))
 
 sim.initialize_inputs()
+boundary.field_lo = WARPX_FIELD_LO
+boundary.field_hi = WARPX_FIELD_HI
 sim.initialize_warpx()
 
 # ---- the handoff: every macroparticle descends from an M2C cell ----------
 p = np.load("particles.npz")
 for name in ("electrons", "ions"):
-    sim.particles.get(name).add_particles(
+    pc = particle_containers.ParticleContainerWrapper(name)
+    pc.add_particles(
         x=p[name + "_x"], y=p[name + "_y"], z=p[name + "_z"],
         ux=p[name + "_ux"], uy=p[name + "_uy"], uz=p[name + "_uz"],
         w=p[name + "_w"],
