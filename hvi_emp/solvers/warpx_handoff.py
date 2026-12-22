@@ -296,8 +296,13 @@ def plan(st: dict, cfg: WarpXHandoffConfig, surface_z: float = 0.0) -> dict:
         margin = cfg.margin_rms * L + st["v_p90"] * t_max
         z_lo = st["z_min"] - margin
         r_hi = st["r_max"] + margin
+        # AMReX requires grid cell counts divisible by blocking_factor (default 8)
         nz = int(np.ceil((surface_z - z_lo) / dx))
         nr = int(np.ceil(r_hi / dx))
+        nz = ((nz + 7) // 8) * 8
+        nr = ((nr + 7) // 8) * 8
+        z_lo = surface_z - nz * dx
+        r_hi = nr * dx
         return z_lo, r_hi, nr, nz
 
     # explicit: resolve the Debye length at the peak, and the peak omega_pe
