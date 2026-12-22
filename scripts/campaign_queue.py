@@ -300,7 +300,7 @@ def evaluate_readiness(
         if dep.status in ("failed", "blocked", "cancelled") and not job.allow_failed_dep:
             return ("block", f"upstream '{dep_id}' is {dep.status}")
         if dep.status != "done" and not (
-            job.allow_failed_dep and dep.status in ("failed", "done")
+            job.allow_failed_dep and dep.status in ("failed", "blocked", "cancelled", "done")
         ):
             return ("wait", f"waiting for '{dep_id}' ({dep.status})")
 
@@ -480,7 +480,7 @@ class QueueRunner:
             job.status = "failed"
             job.finished_at = _utc_now()
             job.finished_ts = now
-            if not job.last_reason:
+            if not job.last_reason or job.last_reason == "running":
                 job.last_reason = f"exit code {rc}"
             print(f"[{_utc_now()}] [FAIL] '{job.id}': {job.last_reason}", flush=True)
 

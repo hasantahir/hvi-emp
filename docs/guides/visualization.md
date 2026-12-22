@@ -108,8 +108,26 @@ Key styling defaults built into `paraview_scene.py` and `composite.py`:
 
 - **Thermal palette (`T_eV`):** `Black-Body Radiation` with metallic silver-grey `BelowRangeColor` so cold target lattice atoms remain crisp while heated ejecta glow orange–yellow–white.
 - **Fragment palette (`fragment_id`):** `Turbo` categorical contrast across discrete ejecta clusters.
-- **Oblique 3D framing:** Cameras frame the final-timestep bounding box from an oblique elevation with `Point Gaussian` sphere shaders and shaded lighting so 3D crater relief and ejecta arcs are visible.
+- **Oblique 3D & Fraunhofer side-on framing:** Standard crater cameras frame the final-timestep bounding box from an oblique elevation with `Point Gaussian` sphere shaders and shaded lighting. For thin-plate and Whipple-shield perforation (`scripts/run_plate_perforation.py --mode md`), pass `camera="fraunhofer"` to frame both front ejecta and rear perforation spall clouds side-on.
 - **Honest ionisation annotation:** Every MD `.pvd` and scene banner states that atom positions and thermal temperature are simulated while $\bar{Z}$ / $n_e$ are inferred via LTE Saha.
+
+---
+
+## 4B. SPH Perforation & Fletcher Fig. 6 Renderers
+
+### Macroscopic SPH Thin-Plate & Whipple Perforation (OpenCourant)
+
+`hvi_emp.solvers.openradioss_plate.write_opencourant_scene_script` generates headless `pvbatch` scripts rendering converted OpenCourant VTK particle series (`SPHELEM_Plastic_Strain` and `SPHELEM_Specific_Energy`) in a side-on Fraunhofer layout (`1920×1080`, `Point Gaussian` spheres scaled to `dx_mm`), invoked automatically by `scripts/run_plate_perforation.py --mode sph`.
+
+### Fletcher Fig. 6 3-Panel Renderers (Half-Space Idefix MHD & `miluphcuda` CUDA SPH)
+
+- **Stage 2 Half-Space Oblique MHD (`scripts/render_idefix_fig6.py`):** Renders side-by-side panels of $\log_{10}(\rho / \rho_{\mathrm{amb}})$, Saha-inferred $\log_{10}(n_e)$ overlaid with solid white exact magnetic field lines (iso-contours of $\Psi$ where $\mathbf{B} = \nabla\times(\Psi\hat{z})$), and plume temperature [eV] with the tenuous numerical MHD ambient floor ($\rho \le 10\,\rho_{\mathrm{amb}}$) masked to black:
+  ```bash
+  python scripts/render_idefix_fig6.py full_chain/idefix_fig6_halfspace --movie
+  python scripts/render_idefix_fig6.py full_chain/idefix_fig6_halfspace --frame 20
+  ```
+- **Stage 1 CUDA SPH (`scripts/run_miluphcuda_fletcher.py`, `sph` branch):** Exports per-particle non-ideal Saha `.vtp`/`.pvd` collections (`rho`, `T_eV`, `Zbar`, `n_e`, `log10_n_e`, `speed`) for ParaView and renders matching 3-panel Fletcher Fig. 6 frames + `fletcher_sph_fig6.{png,mp4}`.
+- **Overlapping Multi-Scale Composite (`scripts/render_overlap_composite.py`):** Renders smooth overlapping chapter transitions across Stage 1–3 datasets in ParaView.
 
 ---
 

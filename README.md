@@ -7,7 +7,7 @@
 The framework combines two complementary layers:
 
 1. **A self-contained reduced-physics chain** in pure Python (NumPy + SciPy) that runs a complete four-stage scenario in under a second for parameter sweeps, scaling laws, and uncertainty bracketing.
-2. **Production solver bridges** that initialise, run, and post-process high-fidelity codes—**LAMMPS** (atomistic MD), **M2C** (multi-material hydrocode with coupled non-ideal Saha ionisation), **Idefix** / **OpenMHD** (magnetised plume cavity), and **PIConGPU** / **WarpX** (electromagnetic PIC)—using the same material library and state handoffs.
+2. **Production solver bridges** that initialise, run, and post-process high-fidelity codes—**LAMMPS** (atomistic MD, including oblique impacts and thin-plate / Whipple-shield perforation), **M2C** (multi-material hydrocode with coupled non-ideal Saha ionisation), **miluphcuda** (CUDA SPH with Tillotson EOS on the `sph` branch), **OpenCourant / OpenRadioss** (macroscopic SPH plate & Whipple-shield perforation), **Idefix** / **OpenMHD** (spherical, 2D half-space oblique, and 3D magnetised plume cavities), and **PIConGPU** / **WarpX** (electromagnetic PIC)—using the same material library and state handoffs.
 
 ---
 
@@ -56,9 +56,9 @@ Each stage consumes a compact physical state from the preceding stage, allowing 
 
 | Stage | Physical Regime | Reduced Model (`hvi_emp`) | Production Solver Bridges |
 | :--- | :--- | :--- | :--- |
-| **1. Impact & Ionisation** | Shock compression, isentropic release, phase partition, multi-species Saha + Ebeling–Padé IPD | `eos.py`, `impact.py`, `ionization.py`, `jetting.py` | **M2C** (2D/3D FV + non-ideal Saha), **LAMMPS** (nm-scale MD), iSALE (optional) |
-| **2. Plume Expansion** | Self-similar 1T / 2T Anisimov expansion, three-body & radiative freeze-out, Raizer diamagnetic cavity | `expansion.py`, `expansion_2t.py`, `radiation.py`, `magnetic.py` | **Idefix** (spherical GPU MHD), **OpenMHD** (Cartesian CPU/GPU MHD) |
-| **3. EMP Radiation** | Resonant-shell & broadband dipole radiation with closure bracket, ground-plane image, WKB plasma cutoff | `emp.py` | **PIConGPU** (GPU-native EM PIC), **WarpX** (CPU/CUDA EM PIC) |
+| **1. Impact & Ionisation** | Shock compression, isentropic release, phase partition, multi-species Saha + Ebeling–Padé IPD, cratering & plate perforation | `eos.py`, `impact.py`, `ionization.py`, `jetting.py` | **M2C** (2D/3D FV + non-ideal Saha), **miluphcuda** (2D/3D CUDA SPH + Saha, `sph` branch), **LAMMPS** (nm-scale MD, oblique & thin-plate/Whipple), **OpenCourant / OpenRadioss** (mm/cm SPH plate & Whipple perforation), iSALE (optional) |
+| **2. Plume Expansion** | Self-similar 1T / 2T Anisimov expansion, three-body & radiative freeze-out, Raizer diamagnetic cavity, field-line draping | `expansion.py`, `expansion_2t.py`, `radiation.py`, `magnetic.py` | **Idefix** (spherical, 2D half-space oblique, & 3D GPU MHD), **OpenMHD** (Cartesian CPU/GPU MHD) |
+| **3. EMP Radiation** | Resonant-shell & broadband dipole radiation with closure bracket, ground-plane image, WKB plasma cutoff | `emp.py` | **PIConGPU** (GPU-native 3D3V EM PIC, `probes_only` mode), **WarpX** (CPU/CUDA EM PIC & 2D-RZ Theta-Implicit M2C handoff) |
 | **4. Spacecraft Coupling** | Implicit floating-potential charging, breakdown/ESD risk, Bethe slot shielding, wall skin depth, loop/monopole induction | `coupling.py`, `pipeline.py` | Downstream consumer of reduced or PIC/MHD fields |
 
 ---
@@ -81,13 +81,13 @@ Every physics module is verified against both internal conservation laws (`scrip
 ## Documentation
 
 ### Getting Started
-- [Installation](docs/getting-started/installation.md) — Python environment, optional solvers (M2C, LAMMPS, Idefix, OpenMHD, PIConGPU, WarpX), GPU toolchains (including CUDA ≥ 12.8 for RTX 50-series), ParaView, and isolated `ffmpeg-env`.
+- [Installation](docs/getting-started/installation.md) — Python environment, optional solvers (M2C, LAMMPS, `miluphcuda`, OpenCourant/OpenRadioss, Idefix, OpenMHD, PIConGPU, WarpX), GPU toolchains (CUDA ≥ 12.8 & Kokkos ≥ 4.7 for RTX 50-series), ParaView, and isolated `ffmpeg-env`.
 - [Quickstart](docs/getting-started/quickstart.md) — First single impact, reading output blocks and validity warnings, running sweeps, and generating quicklook figures.
 
 ### User Guides
 - [Reduced Model & Batch Workflows](docs/guides/reduced-model.md) — CLI, Python API recipes, Hydra configuration, Slurm parameter arrays, and Snakemake DAGs.
-- [Multiphysics Waterfall](docs/guides/multiphysics-waterfall.md) — End-to-end production workflow across LAMMPS, M2C, Idefix/OpenMHD, and PIConGPU/WarpX, plus the Fletcher (2021) replication plan.
-- [Visualization & ParaView Pipeline](docs/guides/visualization.md) — `.vti`/`.vtp` volume and particle scenes, field provenance tags, headless `pvbatch` rendering, and `scripts/pipeline.sh`.
+- [Multiphysics Waterfall](docs/guides/multiphysics-waterfall.md) — End-to-end production workflow across LAMMPS (oblique & thin-plate/Whipple), `miluphcuda` CUDA SPH, OpenCourant SPH perforation, M2C, Idefix (including 2D half-space Fig. 6 draping) / OpenMHD, PIConGPU / WarpX, and unattended `campaign_queue.py` scheduling.
+- [Visualization & ParaView Pipeline](docs/guides/visualization.md) — `.vti`/`.vtp` volume and particle scenes, Fraunhofer side-on plate/Whipple renders, Fletcher Fig. 6 MHD/SPH 3-panel movies, field provenance tags, headless `pvbatch`, and `scripts/pipeline.sh`.
 - [Troubleshooting](docs/guides/troubleshooting.md) — Symptom-to-fix index for solver builds, MPI/CUDA traps, M2C failure modes, Kokkos VRAM limits, and rendering issues.
 
 ### Physics & Verification

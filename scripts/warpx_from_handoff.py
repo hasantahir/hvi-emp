@@ -68,6 +68,8 @@ def main(argv=None) -> int:
     ap.add_argument("--ppc", type=int, default=8)
     ap.add_argument("--budget", type=float, default=2.0e11,
                     help="cell-steps an explicit run may cost")
+    ap.add_argument("--t-max-transits", type=float, default=5.0,
+                    help="electron transits of plume rms setting t_max (default: 5.0)")
     args = ap.parse_args(argv)
 
     if args.ion_mass_amu is None and args.ion is None:
@@ -86,7 +88,8 @@ def main(argv=None) -> int:
         os.path.dirname(os.path.abspath(stem)), "..", "warpx"))
     cfg = WarpXHandoffConfig(ion_mass_amu=A, advance=args.advance,
                              scheme=args.scheme, band_hz=tuple(args.band),
-                             ppc=args.ppc, cell_step_budget=args.budget)
+                             ppc=args.ppc, cell_step_budget=args.budget,
+                             t_max_transits=args.t_max_transits)
 
     s = h.summary
     head(f"Handoff: t = {s['time_s']:.4e} s, {s['total_charge_C']:.3e} C, "

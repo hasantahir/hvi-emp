@@ -2,10 +2,11 @@
 
 No single simulation code can resolve a hypervelocity impact from picosecond atomic bonds to microsecond metre-scale electromagnetic radiation:
 
-- **Atomistic MD (LAMMPS)** resolves shock melting, cratering, and ejecta fragmentation from first principles, but is limited to ~10–40M atoms (~10 nm, ~100 ps).
+- **Atomistic MD (LAMMPS)** resolves shock melting, cratering, oblique ejecta, thin-plate / Whipple perforation, and fragment distributions from first principles, but is limited to ~10–40M atoms (~10 nm, ~100 ps).
+- **Continuum SPH (`miluphcuda` CUDA SPH & OpenCourant / OpenRadioss SPH)** resolves solid-state cratering, oblique ejecta, and mm/cm thin-plate & Whipple-shield perforation into **true zero-density vacuum** with Tillotson or Mie–Grüneisen + Johnson–Cook strength models, without an artificial Eulerian background gas floor.
 - **Multi-material Hydrocodes (M2C)** resolve continuum crater formation, oblique asymmetry, projectile–target mixing, and coupled non-ideal Saha ionisation over microseconds, without kinetic charge separation.
-- **MHD (Idefix / OpenMHD)** resolves geomagnetic diamagnetic cavity expansion and collapse in the collisional magnetised regime (cm–m scales), without kinetic EMP radiation.
-- **Electromagnetic PIC (PIConGPU / WarpX)** resolves kinetic charge separation and radiated EMP directly, but must be initialised at a late-plume epoch where $\omega_{pe}$ and $\lambda_D$ are tractable.
+- **MHD (Idefix / OpenMHD)** resolves geomagnetic diamagnetic cavity expansion/collapse and 2D half-space oblique magnetic field-line draping in the collisional magnetised regime (cm–m scales), without kinetic EMP radiation.
+- **Electromagnetic PIC (PIConGPU / WarpX)** resolves kinetic charge separation and radiated EMP directly, either from reduced Stage-2 states or directly from M2C handoff clouds (`warpx_from_handoff.py`), at a late-plume epoch where $\omega_{pe}$ and $\lambda_D$ are tractable.
 
 `hvi-emp` bridges these codes through a shared material library, physical unit conversions, and state handoffs so every production deck is initialised consistently from the same impact scenario.
 
@@ -17,13 +18,15 @@ Every bridge generates runnable decks and post-processes solver output even when
 
 | Stage | Solver | GPU | Geometry / Physics | When to Use |
 | :---: | :--- | :---: | :--- | :--- |
-| **1** | **M2C** (default) | No (MPI) | 2D axisymmetric or **3D Cartesian** FV, level sets, Tillotson/ANEOS, non-ideal Saha | Oblique impacts, real crater & mixing morphology, coupled continuum ionisation |
-| **1** | **LAMMPS** | Yes (Kokkos) | Classical EAM MD (nm scale, 10–100 ps) | First-principles shock/release, ejecta fragment distributions, atomistic visualisation |
+| **1** | **M2C** (default FV) | No (MPI) | 2D axisymmetric or **3D Cartesian** FV, level sets, Tillotson/ANEOS, non-ideal Saha | Oblique impacts, real crater & mixing morphology, coupled continuum ionisation & WarpX handoff |
+| **1** | **`miluphcuda`** (`sph` branch) | Yes (CUDA) | 2D / 3D Lagrangian SPH, Tillotson EOS, von Mises plasticity, **true vacuum boundary**, post-process non-ideal Saha | Fletcher Fig. 6 oblique cratering & hot vapor plume into true vacuum without ambient gas drag |
+| **1** | **OpenCourant / OpenRadioss** | No (OpenMP) | 3D mm/cm SPH, Johnson–Cook strength, Mie–Grüneisen EOS, tensile spall cutoff | Macroscopic Fraunhofer-style thin-plate & 2-plate Whipple-shield perforation |
+| **1** | **LAMMPS** | Yes (Kokkos) | Classical EAM MD (nm scale, 10–100 ps), oblique fly-in, graded 3-shell PML, thin-plate / Whipple | First-principles shock/release, rear perforation spall clouds, fragment size distributions |
 | **1** | iSALE (optional) | No (2D serial) | Axisymmetric continuum shock physics | Only if you already have iSALE access and need benchmarked Lagrangian crater volume |
-| **2** | **Idefix** (default) | Yes (Kokkos) | Spherical or Cartesian, ideal + resistive/Hall/ambipolar MHD | Spherical cavity geometry matching the plume, easiest GPU build |
+| **2** | **Idefix** (default) | Yes (Kokkos) | Spherical, **2D Cartesian half-space** (`fig6_halfspace`), or 3D Cartesian; ideal + resistive MHD | Spherical diamagnetic cavity (`fig6_parallel`), oblique horizontal-$B_0$ draping (`fig6_halfspace`), or 3D `fig7` |
 | **2** | **OpenMHD** | Yes (CUDA Fortran) | Uniform Cartesian ideal MHD | Independent MHD verification or existing OpenMHD builds |
-| **3** | **PIConGPU** (default) | Yes (GPU-native) | 2D3V / 3D3V EM PIC, fixed probe particles, native openPMD | Production GPU EMP runs; probe particles act as virtual antennas |
-| **3** | **WarpX** | Yes (CUDA build) | 2D / 3D EM PIC (PICMI or native input) | Reproducing the Fletcher & Close (2017) setup or CPU-only prototyping |
+| **3** | **PIConGPU** (default) | Yes (GPU-native) | 2D3V / 3D3V EM PIC, fixed probe particles (`probes_only=True`), native openPMD | Production GPU EMP runs; lossless probe archiving without 80+ GB 3D dumps |
+| **3** | **WarpX** | Yes (CUDA build) | 2D-RZ Theta-Implicit (Newton–GMRES) & 3D EM PIC (PICMI or native input) | Direct M2C-to-PIC handoff (`warpx_from_handoff.py`) or Fletcher & Close (2017) setup |
 
 Idefix and OpenMHD normalise from the exact same Stage-2 state (verified to machine precision in the test suite), and PIConGPU and WarpX match $\lambda_D$ and grid scales identically.
 
@@ -57,9 +60,26 @@ Every stage is idempotent: finished stages are recorded in `manifest.json` and s
 For all scale presets (`config_for_scale(...)`), `absorbing_boundaries=True` is enabled by default to prevent ejecta from bouncing off the top box boundary or shock waves reflecting off the target walls:
 
 - `boundary f f f` with `thermo_modify lost ignore` so escaped ejecta exit cleanly.
-- Padded vacuum and lateral margin around the target block.
-- Frozen bottom 2 atomic layers (`fix fbottom gbottom setforce 0.0 0.0 0.0`) to anchor the substrate.
-- Disjoint lateral and sub-bottom Langevin shock-absorbing collar (`fix fabsorb gabsorb langevin 300.0 300.0 $(100.0*dt) 43`), natively accelerated on Kokkos GPUs.
+- Padded vacuum and lateral margin around the target block, with `standoff_radii=2.5` and `early_frames=12` to capture pre-impact fly-in and early shock breakout cleanly.
+- **Graded 3-shell Langevin PML** (`damp = 0.30 → 0.08 → 0.02 ps`) surrounding the target interior plus a **fixed outer cradle** (`setforce 0 0 0`) to eliminate shock reflections from the substrate walls on Kokkos GPUs.
+- **Oblique impacts** (`angle_deg` in `[0, 80)°`) with automatic uprange projectile aiming and downrange vacuum padding so the tilted trajectory strikes the target centre cleanly.
+- **Kokkos VRAM tuning knobs** (`neighbor_skin`, `include_coord`, `sort_dump`) and extended `MD_SCALES` durations (up to 100 ps at `paper` scale).
+
+### Atomistic Thin-Plate & Whipple-Shield Perforation (`--mode md`)
+
+To simulate nm-scale ballistic perforation with both a front ejecta cone and a rear debris cloud with tumbling spall shards, use `plate_perforation_config(...)` or the end-to-end driver `scripts/run_plate_perforation.py --mode md`:
+
+```bash
+# Single atomistic Al thin plate (free rear face, perimeter PML clamp, Kokkos GPU)
+python scripts/run_plate_perforation.py --mode md --material Al \
+  --velocity-kms 10 --t-prod-ps 20 --outdir runs/plates/md_plate_al
+
+# Two-plate atomistic Whipple shield (front bumper + rear witness plate)
+python scripts/run_plate_perforation.py --mode md --material Al \
+  --velocity-kms 12 --whipple --t-prod-ps 20 --outdir runs/plates/md_whipple_al
+```
+
+Unlike semi-infinite cratering decks, `plate_perforation_config` clamps only the outer lateral perimeter rim so both the front (`+z`) and rear (`-z`) plate faces expand freely into open vacuum, then runs streaming fragment clustering (`convert_dump(..., fragments=True)`) and renders Fraunhofer side-on `md_fragments.mp4` and `md_thermal.mp4` movies via `pvbatch`.
 
 ### Running on GPU (Kokkos) or CPU (MPI)
 
@@ -151,22 +171,83 @@ probes = read_ionization_probes("m2c_oblique/results/ionization_probes.txt")
 plume = to_plume_state(probes, get_material("al"))
 ```
 
+For full 2D-RZ mesh handoff to WarpX PIC (Fletcher's waterfall step 2 → 3), run `scripts/m2c_handoff.py` to locate the collisional → collisionless frame (or pass `--time` to select the peak-collisionless frame in ambient-gas M2C runs with explicit collisional-share provenance):
+
+```bash
+python scripts/m2c_handoff.py runs/m2c_c20/al_al_v32kms/results --scan-all --time 1.0e-7
+python scripts/warpx_from_handoff.py runs/m2c_c20/al_al_v32kms/handoff/plume --ion Al --t-max-transits 0.1
+cd runs/m2c_c20/al_al_v32kms/warpx && DISPLAY= OMP_NUM_THREADS=1 mpirun -np 16 python warpx_from_handoff.py
+```
+
+---
+
+## 4B. Stage 1C: CUDA SPH (`miluphcuda`, `sph` branch)
+
+Eulerian grid hydrocodes (M2C) require an artificial ambient gas floor (e.g. 100 Pa) because finite-volume Riemann solvers cannot evolve a $10^{12}$ solid-to-vacuum jump; that background gas can decelerate and adiabatically cool the plume before it becomes collisionless. On the repository's **`sph` branch**, `hvi_emp.solvers.miluphcuda_stage1` bridges [`miluphcuda`](https://github.com/christophmschaefer/miluphcuda) (native 2D/3D CUDA SPH) to model solid-to-vapour hypervelocity cratering directly into **true zero-density vacuum** using verified Tillotson EOS constants and von Mises elastic-plastic strength (`SOLID=1`, `VON_MISES_PLASTICITY=1`, `PALPHA_POROSITY=0`).
+
+Because upstream `miluphcuda` does not include ionisation natively, `postprocess_sph_frame()` applies `hvi_emp`'s non-ideal Saha tables (`IonisationTable.Zbar(n_h, T_K)`) locally per particle (matching Fletcher et al., *Phys. Plasmas* **22**, 093504, 2015, Sec. II.A.2). Run an end-to-end 30° oblique Al → Al @ 30 km/s impact, Saha `.vtp`/`.pvd` export, Fletcher Fig. 6 3-panel movie, and Stage-2 Idefix handoff JSON in one command:
+
+```bash
+# On the sph branch (or worktree ~/hvi-emp-sph), after scripts/install_miluphcuda.sh:
+python scripts/run_miluphcuda_fletcher.py \
+  --velocity-kms 30 --angle-deg 30 --ppr 16 --width-radii 18 --depth-radii 10 \
+  --t-end-scale 12 --n-outputs 50 --rk-precision 1e-4 \
+  --outdir runs/sph_fletcher/al30_oblique30
+```
+
+Outputs include `vtp/sph_XXXX.vtp` + `sph.pvd` (ParaView), `fletcher_sph_fig6.{png,mp4}`, `summary.json`, and `idefix_handoff.json`. *(Note: in 2D plane-strain, raw particle mass and `total_charge_C` are per unit out-of-plane metre; `summary.json` also reports `total_charge_3d_equiv_C` scaled by projectile diameter $D$.)*
+
+---
+
+## 4C. Stage 1D: Macroscopic SPH Thin-Plate & Whipple Perforation (`openradioss_plate`)
+
+`hvi_emp.solvers.openradioss_plate` and `scripts/run_plate_perforation.py --mode sph` complement nm-scale atomistic MD with real millimetre-to-centimetre metallic plate and 2-plate Whipple-shield perforation using OpenRadioss / OpenCourant SPH (`/SPHCEL`, `/PROP/SPH`, Johnson–Cook `/MAT/LAW4` with thermal softening, Mie–Grüneisen `/EOS/GRUNEISEN`, and tensile spall cutoff $P_{\min}$, in `kg, mm, ms` units):
+
+```bash
+# Macroscopic 60x60x2.5 mm Al thin plate hit by 5 mm Al sphere at 7 km/s
+python scripts/run_plate_perforation.py --mode sph --material Al \
+  --velocity-kms 7 --plate-width-mm 60 --plate-thickness-mm 2.5 \
+  --projectile-mm 5 --dx-mm 0.45 --t-end-ms 0.014 --n-frames 60 \
+  --threads 16 --outdir runs/plates/sph_plate_al
+
+# Add --whipple for a 2-plate Whipple bumper + rear witness plate
+python scripts/run_plate_perforation.py --mode sph --material Al --whipple \
+  --velocity-kms 7 --rear-thickness-mm 2.5 --rear-gap-mm 15 \
+  --dx-mm 0.45 --t-end-ms 0.015 --n-frames 60 --threads 16 \
+  --outdir runs/plates/sph_whipple_al
+```
+
+Built-in Johnson–Cook parameter sets cover `Al` (Al6061-T6), `Cu` (OFHC), and `Fe` (Armco Fe). The driver runs `starter_linux64_gf`, `engine_linux64_gf`, and `anim_to_vtk_linux64_gf`, then renders Fraunhofer side-on `sph_strain.mp4` (`SPHELEM_Plastic_Strain`) and `sph_energy.mp4` (`SPHELEM_Specific_Energy`).
+
 ---
 
 ## 5. Stage 2: Magnetised Plume Cavity (Idefix & OpenMHD)
 
 Both bridges initialise a Gaussian self-similar plume expanding into a uniform magnetised ambient (e.g., LEO $B_0 = 30\;\mu\text{T}$) and emit analytic Raizer pressure-balance estimates ($R_B$, turnaround time, characteristic frequency) as a verification target.
 
-**Idefix (recommended, spherical GPU MHD):**
+**Idefix (recommended — spherical cavity, 2D half-space oblique draping, or 3D Cartesian GPU MHD):**
 
 ```python
 from hvi_emp import run_scenario
-from hvi_emp.solvers.idefix_stage2 import IdefixConfig, write_problem_directory
+from hvi_emp.solvers.idefix_stage2 import (
+    IdefixConfig, fletcher_idefix_config, write_problem_directory,
+)
 
+# 1. Axisymmetric spherical diamagnetic cavity from a reduced Stage-2 expansion
 sc = run_scenario("Fe", "Al", mass=1e-9, velocity=59e3, eos_model="tillotson", expansion_model="2T")
 cfg = IdefixConfig.from_expansion(sc.expansion, B0=3e-5)
 out = write_problem_directory(cfg, "cavity_idefix", gpu_arch="BLACKWELL120", mpi=True)
-print(out["cmake"])
+
+# 2. Fletcher Fig. 6 2D half-space: 30 deg oblique plume lifting horizontal B0 off conducting wall y = 0
+cfg_hs = fletcher_idefix_config("fig6_halfspace")
+write_problem_directory(cfg_hs, "full_chain/idefix_fig6_halfspace", gpu_arch="BLACKWELL120", mpi=False)
+```
+
+High-contrast low-$\beta$ cavities default to TVD `Linear` reconstruction, `hll` Riemann solver, and vector-potential constrained transport (`-DIdefix_EVOLVE_VECTOR_POTENTIAL=ON`, preserving $|\nabla\cdot\mathbf{B}| \sim 10^{-16}$). After running a `fig6_halfspace` case, render the 3-panel Fletcher Fig. 6 visualization (density, Saha $\log_{10} n_e$ + exact $\Psi$ magnetic field-line contours, masked plume temperature) and MP4:
+
+```bash
+python scripts/render_idefix_fig6.py full_chain/idefix_fig6_halfspace --movie
+python scripts/render_idefix_fig6.py full_chain/idefix_fig6_halfspace
 ```
 
 Idefix outputs VTK files directly readable by ParaView and by `read_idefix_vtk` (via `$IDEFIX_DIR/pytools/vtk_io.py`).
@@ -209,23 +290,28 @@ print(compare_with_reduced_model(probe, sc.emp))
 
 Check `cfg.grid()["debye_resolved"]` before running: under-resolved Yee grids experience numerical heating and should be interpreted qualitatively.
 
-**PIConGPU (GPU-native with fixed probe particles):**
+**PIConGPU (GPU-native 3D3V EM PIC with fixed probe particles):**
 
 ```python
-from hvi_emp.solvers.picongpu_stage3 import PIConGPUConfig, write_problem_directory
+from hvi_emp.solvers.picongpu_stage3 import PIConGPUConfig, write_input_set
 
-cfg = PIConGPUConfig.from_expansion(sc.expansion, at_frequency=916e6)
-out = write_problem_directory(cfg, "picongpu_run")
-print(out["build_command"])   # automatically selects -DPRECISION_PIC=precision64Bit when needed
+# Pass probes_only=True on multi-run sweeps to record the 32,768-point probe
+# shell without writing 80+ GB of full 3D openPMD field dumps per run.
+cfg = PIConGPUConfig.from_expansion(
+    sc.expansion, max_cells=256, gpu_memory_GB=32.0, probes_only=True,
+)
+write_input_set(cfg, "picongpu_run", gpu="RTX5090", picongpu_root="/path/to/picongpu")
 ```
 
-Before compiling PIConGPU, check `.param` compatibility with your installed version:
+Before compiling PIConGPU, check `.param` compatibility with your installed version (0.9+ `FieldTmpSolvers` and `species.param` declarations are handled automatically):
 
 ```bash
 python scripts/fix_picongpu_params.py picongpu_run --dry-run
 ```
 
-Comparing the PIC probe trace against `sc.emp` (`debye` vs `calibrated` vs `fletcher` closure) and the Close et al. (2013) 1.9 mV/m measurement directly closes the framework's dominant Stage-3 uncertainty.
+For coupled hydrocode-to-PIC runs, `scripts/warpx_from_handoff.py` generates a WarpX 25.03-compatible 2D-RZ **Theta-Implicit EM** script using `NewtonNonlinearSolver` + `GMRESLinearSolver` (converging unconditionally for $\omega_{pe}\Delta t > 1$), `absorbing_silver_mueller` + `pec` target boundaries, AMReX `blocking_factor=8`-aligned cell counts, and `--t-max-transits` to bound runtime to the radiating RF window.
+
+Comparing the PIC probe trace against `sc.emp` (`debye` vs `calibrated` vs `fletcher` closure via `compare_with_reduced_emp`) and the Close et al. (2013) 1.9 mV/m measurement directly closes the framework's dominant Stage-3 uncertainty.
 
 ---
 
@@ -241,9 +327,41 @@ python examples/11_fletcher_threshold.py          # quantifies the W -> Al vapor
 | Fletcher (2021) Target | Open-Source Bridge | What It Tests |
 | :--- | :--- | :--- |
 | Figs. 4–5 (W → Al, 12–62 km/s velocity series) | **M2C** (2D axisymmetric + non-ideal Saha) | Vaporisation threshold, plume density, $T_e$, and $\bar{Z}$ |
-| Fig. 6 (30° oblique impact) | **M2C** (3D Cartesian) | Downrange ejecta and plasma asymmetry |
-| Figs. 6–7 (geomagnetic cavity, $B_\parallel$ and $B_\perp$) | **Idefix** / **OpenMHD** | Cavity radius $R_B$, turnaround time, low-frequency signature |
-| Hydrocode → PIC EMP handoff | **PIConGPU** / **WarpX** | Charge-separation radiation and $\delta = \xi\lambda_D$ closure test |
+| Fig. 6 (30° oblique solid crater + vacuum ejecta) | **`miluphcuda`** (`sph` branch, CUDA SPH + non-ideal Saha) or **M2C** (3D) | Oblique crater, subsurface shock, downrange plasma plume into true vacuum |
+| Fig. 6 (oblique plume horizontal-$B_0$ draping) | **Idefix** (`fig6_halfspace`, `scripts/render_idefix_fig6.py`) | Conducting wall at $y=0$, horizontal field draping, evacuated cavity |
+| Figs. 6–7 (geomagnetic cavity, $B_\parallel$ and $B_\perp$) | **Idefix** (`fig6_parallel`, `fig7_perpendicular`) / **OpenMHD** | Cavity radius $R_B$, turnaround time, low-frequency signature |
+| Hydrocode → PIC EMP handoff | **PIConGPU** / **WarpX** (`m2c_handoff.py` → `warpx_from_handoff.py`) | Charge-separation radiation and $\delta = \xi\lambda_D$ closure test |
+
+---
+
+## 8. Unattended Multi-Day Campaigns (`scripts/campaign_queue.py`)
+
+For workstation campaigns mixing CPU MPI/OpenMP jobs (M2C, WarpX, OpenCourant SPH) with exclusive GPU jobs (LAMMPS Kokkos, `miluphcuda`, Idefix, PIConGPU), `scripts/campaign_queue.py` provides a lock-safe, resource-aware DAG scheduler that checks physical CPU budget, `nvidia-smi` GPU exclusivity, and free disk space before launching each job:
+
+```bash
+# Initialize a campaign queue
+python scripts/campaign_queue.py init campaign.json --log-dir runs/logs
+
+# Queue independent or dependent jobs (safe to run while the daemon is live)
+python scripts/campaign_queue.py add campaign.json \
+  --id sph_al30 --cmd "python scripts/run_miluphcuda_fletcher.py ..." \
+  --cpus 2 --gpu-exclusive --priority 14
+
+python scripts/campaign_queue.py add campaign.json \
+  --id mhd_al30 --cmd "python run_idefix.py" \
+  --cpus 2 --gpu-exclusive --after sph_al30 --priority 12
+
+# Run unattended inside tmux (stays alive for live additions)
+python scripts/campaign_queue.py run campaign.json \
+  --poll 30 --max-cpus 32 --min-free-gb 30 --keep-alive
+
+# Inspect live status, retry failed jobs, or cancel superseded jobs
+python scripts/campaign_queue.py status campaign.json
+python scripts/campaign_queue.py retry campaign.json <job_id>
+python scripts/campaign_queue.py cancel campaign.json <job_id>
+```
+
+Use `--allow-failed-dep` on downstream handoff jobs when an upstream hydrocode run (such as M2C) aborted late after already writing usable frames.
 
 ### The 10–20 km/s vs 36 km/s Tungsten Vaporisation Disagreement
 

@@ -245,6 +245,10 @@ class LammpsImpactConfig:
     neighbor_skin: float = 2.0     # LAMMPS neighbor skin [Angstrom]
     include_coord: bool = True     # compute coord/atom + dump column
     sort_dump: bool = True         # dump_modify sort id (costly on Kokkos GPU)
+    thin_plate: bool = False       # free front & rear plate faces (perforation/Whipple)
+    rear_plate_cells: int = 0      # >0 adds a rear witness plate (Whipple shield)
+    rear_plate_gap_cells: int = 0  # vacuum gap between front & rear plates [cells]
+    rear_vacuum: float = 0.0       # -z rear vacuum depth [m] (0 -> auto for thin_plate)
 
     # -- resolved views ---------------------------------------------------
     def md(self) -> MDMaterial:
@@ -354,6 +358,42 @@ def config_for_scale(scale: str = "talk", material: str = "W",
     return LammpsImpactConfig(**kw)
 
 
+def plate_perforation_config(material: str = "Al", velocity: float = 10.0e3,
+                             whipple: bool = False,
+                             timestep: float = 5.0e-16,
+                             **overrides) -> LammpsImpactConfig:
+    """Thin-plate (or 2-plate Whipple shield) hypervelocity perforation setup.
+
+    Clamps only the outer lateral perimeter edges so both front (+z) and rear
+    (-z) plate faces expand freely into open vacuum, producing both a front
+    ejecta cone and a rear perforation debris cloud with tumbling spall shards
+    (Fraunhofer EMI side-on perforation geometry, sized for single-GPU Kokkos).
+    """
+    kw = dict(
+        material=material,
+        velocity=velocity,
+        projectile_radius=3.0e-9,
+        target_cells=(160, 160, 16),
+        t_equilibrate=2e-13,
+        t_production=20e-12,
+        timestep=timestep,
+        absorbing_boundaries=True,
+        thin_plate=True,
+        rear_plate_cells=(16 if whipple else 0),
+        rear_plate_gap_cells=(28 if whipple else 0),
+        vacuum=40e-9,
+        rear_vacuum=80e-9,
+        standoff_radii=2.0,
+        early_frames=12,
+        dump_every=800,
+        neighbor_skin=0.8,
+        include_coord=False,
+        sort_dump=False,
+    )
+    kw.update(overrides)
+    return LammpsImpactConfig(**kw)
+
+
 def scale_table(cores: int = 64, material: str = "W") -> list:
     """Every named scale with its measured-rate cost estimate."""
     rows = []
@@ -413,13 +453,19 @@ def generate_input_deck(cfg: LammpsImpactConfig,
         xc_ideal = x_aim - (zc - z_top) * float(np.tan(theta))
         xc = float(max(xc_ideal, -0.15 * nx * a0 + 1.5 * r_A))
 
+    has_rear_plate = cfg.thin_plate and cfg.rear_plate_cells > 0
+    n_types = 3 if has_rear_plate else 2
+    sym_repeat = " ".join([md.symbol] * n_types)
     pair_coeff = {
-        "eam/alloy": f"pair_coeff      * * {pot_path} {md.symbol} {md.symbol}",
-        "eam/fs":    f"pair_coeff      * * {pot_path} {md.symbol} {md.symbol}",
+        "eam/alloy": f"pair_coeff      * * {pot_path} {sym_repeat}",
+        "eam/fs":    f"pair_coeff      * * {pot_path} {sym_repeat}",
         "eam":       f"pair_coeff      * * {pot_path}",
     }[md.pair_style]
 
-    if cfg.absorbing_boundaries:
+    use_absorbing = cfg.absorbing_boundaries or cfg.thin_plate
+    z_plate_lo = (-(cfg.rear_plate_gap_cells + cfg.rear_plate_cells)
+                  if has_rear_plate else 0.0)
+    if use_absorbing:
         pad_x_lo = max(3.0, cfg.lateral_outflow_pad_A / a0, 0.20 * nx)
         if cfg.angle_deg > 0.0 and xc - r_A < -pad_x_lo * a0:
             pad_x_lo = max(pad_x_lo, (-(xc - 1.5 * r_A)) / a0)
@@ -428,9 +474,17 @@ def generate_input_deck(cfg: LammpsImpactConfig,
         pad_y = max(3.0, cfg.lateral_outflow_pad_A / a0, 0.20 * ny)
         top_vac_A = max(vac_A, 6.0 * r_A + z_gap + 150.0)
         z_hi_lat = nz + (2.0 * r_A + z_gap + top_vac_A) / a0
-        z_fix = min(cfg.bottom_fixed_cells, max(1.0, nz * 0.08))
+        if cfg.thin_plate:
+            rear_vac_A = (cfg.rear_vacuum * 1e10 if cfg.rear_vacuum > 0.0
+                          else max(2.5 * vac_A, 10.0 * r_A + 250.0))
+            z_lo_lat = z_plate_lo - rear_vac_A / a0
+        else:
+            z_lo_lat = -2.0
+        z_fix = min(cfg.bottom_fixed_cells,
+                    max(1.0, (min(nx, ny) if cfg.thin_plate else nz) * 0.08))
         w_tot = min(max(cfg.absorbing_wall_cells, 12.0),
-                    nx * 0.16, ny * 0.16, nz * 0.22)
+                    nx * 0.16, ny * 0.16,
+                    (min(nx, ny) * 0.16 if cfg.thin_plate else nz * 0.22))
         w1 = w_tot / 3.0
         w2 = 2.0 * w_tot / 3.0
         w3 = w_tot
@@ -442,7 +496,7 @@ def generate_input_deck(cfg: LammpsImpactConfig,
         )
         simbox_line = (
             f"region          simbox block {-pad_x_lo:.3f} {nx + pad_x_hi:.3f} "
-            f"{-pad_y:.3f} {ny + pad_y:.3f} -2.000 {z_hi_lat:.3f} units lattice"
+            f"{-pad_y:.3f} {ny + pad_y:.3f} {z_lo_lat:.3f} {z_hi_lat:.3f} units lattice"
         )
         lost_policy = "ignore"
     else:
@@ -458,8 +512,21 @@ def generate_input_deck(cfg: LammpsImpactConfig,
         )
         lost_policy = "warn"
 
+    rear_plate_block = ""
+    mass3_line = ""
+    target_group_line = "group           gtarget type 1"
+    if has_rear_plate:
+        rear_plate_block = (
+            f"\n# rear witness plate (Whipple shield, gap = {cfg.rear_plate_gap_cells} cells)\n"
+            f"region          rear_plate block 0 {nx} 0 {ny} "
+            f"{z_plate_lo:.3f} {-float(cfg.rear_plate_gap_cells):.3f} units lattice\n"
+            f"create_atoms    3 region rear_plate\n"
+        )
+        mass3_line = f"mass            3 {md.mass_amu:.4f}\n"
+        target_group_line = "group           gtarget type 1 3"
+
     lines = f"""# Hypervelocity impact, protocol of Fraile et al., Nucl. Fusion 62, 026034 (2022)
-# {md.symbol} sphere (r = {r_A:.1f} A) -> {md.symbol} ({md.lattice}) target at {cfg.velocity/1e3:.1f} km/s
+# {md.symbol} sphere (r = {r_A:.1f} A) -> {md.symbol} ({md.lattice}) {'thin plate' if cfg.thin_plate else 'target'} at {cfg.velocity/1e3:.1f} km/s
 # KE = {cfg.ke_per_atom_eV:.3f} eV/atom   (paper check: 0.952 eV x v[km/s]^2 for W)
 units           metal
 dimension       3
@@ -469,9 +536,9 @@ atom_style      atomic
 lattice         {md.lattice} {a0:.4f}
 # target block; free surface at z = {z_top:.1f} A, vacuum above
 {simbox_line}
-create_box      2 simbox
+create_box      {n_types} simbox
 region          target block 0 {nx} 0 {ny} 0 {nz} units lattice
-create_atoms    1 region target
+create_atoms    1 region target{rear_plate_block}
 
 # spherical projectile above the surface (incidence = {cfg.angle_deg:.1f} deg from normal)
 region          proj sphere {xc:.3f} {ny*a0/2.0:.3f} {zc:.3f} {r_A:.3f} units box
@@ -479,31 +546,41 @@ create_atoms    2 region proj
 
 mass            1 {md.mass_amu:.4f}
 mass            2 {md.mass_amu:.4f}
-
+{mass3_line}
 pair_style      {md.pair_style}
 {pair_coeff}
 
-group           gtarget type 1
+{target_group_line}
 group           gproj type 2
 
 neighbor        {cfg.neighbor_skin:.1f} bin
 neigh_modify    every 1 delay 0 check yes
 thermo_modify   lost {lost_policy}
 """
-    if cfg.absorbing_boundaries:
-        z_cap = nz + 0.10
+    if use_absorbing:
+        z_cap = nz + 0.50
+        z_bot_core = (z_plate_lo - 0.50) if cfg.thin_plate else z_fix
+        z_bot_1 = (z_plate_lo - 0.50) if cfg.thin_plate else (z_fix + w1)
+        z_bot_2 = (z_plate_lo - 0.50) if cfg.thin_plate else (z_fix + w2)
+        z_bot_3 = (z_plate_lo - 0.50) if cfg.thin_plate else (z_fix + w3)
+        cradle_desc = (
+            f"# Thin-plate perimeter clamp: only the 4 outer lateral edges ({z_fix:.2f} cells)\n"
+            f"# are immobilised; both front (+z) and rear (-z) faces expand freely into\n"
+            f"# open vacuum for full perforation and rear debris-cloud formation."
+            if cfg.thin_plate else
+            f"# Outer {z_fix:.2f} lattice layers on the bottom and all 4 lateral faces are\n"
+            f"# immobilised (prevents target recoil/tilt on oblique impacts and eliminates\n"
+            f"# free-wall tensile rarefaction reflections)."
+        )
         lines += f"""
 # --- graded 3-shell absorbing PML + outer fixed cradle --------------------
-# Outer {z_fix:.2f} lattice layers on the bottom and all 4 lateral faces are
-# immobilised (prevents target recoil/tilt on oblique impacts and eliminates
-# free-wall tensile rarefaction reflections). Directly inside sits a
-# {w_tot:.2f}-cell (~{w_tot*a0/10.0:.2f} nm) graded 3-shell Langevin PML
-# (damp = 0.30 -> 0.08 -> 0.02 ps, Kokkos GPU-native) to impedance-match and
-# absorb both normal P-waves and oblique P/S-waves without inner reflection.
-region          rcore0  block {z_fix:.2f} {nx - z_fix:.2f} {z_fix:.2f} {ny - z_fix:.2f} {z_fix:.2f} {z_cap:.2f} units lattice
-region          rcore1  block {z_fix + w1:.2f} {nx - z_fix - w1:.2f} {z_fix + w1:.2f} {ny - z_fix - w1:.2f} {z_fix + w1:.2f} {z_cap:.2f} units lattice
-region          rcore2  block {z_fix + w2:.2f} {nx - z_fix - w2:.2f} {z_fix + w2:.2f} {ny - z_fix - w2:.2f} {z_fix + w2:.2f} {z_cap:.2f} units lattice
-region          rcore3  block {z_fix + w3:.2f} {nx - z_fix - w3:.2f} {z_fix + w3:.2f} {ny - z_fix - w3:.2f} {z_fix + w3:.2f} {z_cap:.2f} units lattice
+{cradle_desc}
+# Directly inside sits a {w_tot:.2f}-cell (~{w_tot*a0/10.0:.2f} nm) graded 3-shell
+# Langevin PML (damp = 0.30 -> 0.08 -> 0.02 ps, Kokkos GPU-native).
+region          rcore0  block {z_fix:.2f} {nx - z_fix:.2f} {z_fix:.2f} {ny - z_fix:.2f} {z_bot_core:.2f} {z_cap:.2f} units lattice
+region          rcore1  block {z_fix + w1:.2f} {nx - z_fix - w1:.2f} {z_fix + w1:.2f} {ny - z_fix - w1:.2f} {z_bot_1:.2f} {z_cap:.2f} units lattice
+region          rcore2  block {z_fix + w2:.2f} {nx - z_fix - w2:.2f} {z_fix + w2:.2f} {ny - z_fix - w2:.2f} {z_bot_2:.2f} {z_cap:.2f} units lattice
+region          rcore3  block {z_fix + w3:.2f} {nx - z_fix - w3:.2f} {z_fix + w3:.2f} {ny - z_fix - w3:.2f} {z_bot_3:.2f} {z_cap:.2f} units lattice
 
 group           gcore0  region rcore0
 group           gcore1  region rcore1
