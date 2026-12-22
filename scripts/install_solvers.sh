@@ -513,6 +513,28 @@ do_idefix() {
         run git -C "$dir" submodule update --init --recursive
     fi
 
+    # Idefix's pinned Kokkos submodule (< 4.5) predates Blackwell (sm_100/sm_120)
+    # and rejects or miscompiles -DKokkos_ARCH_BLACKWELL120=ON on RTX 50-series
+    # GPUs. Bump src/kokkos to 4.7.04 (keeps Kokkos 4.x View compatibility with
+    # Idefix while supporting CUDA 12.8+/13.x and Blackwell).
+    local cc=""
+    if have nvidia-smi; then
+        cc="$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -1 | tr -d '[:space:]')"
+    fi
+    if [[ -n "$cc" ]] && awk -v c="$cc" 'BEGIN { exit !(c + 0 >= 10.0) }' \
+       && [[ -f "$dir/src/kokkos/cmake/kokkos_arch.cmake" ]] \
+       && ! grep -q BLACKWELL120 "$dir/src/kokkos/cmake/kokkos_arch.cmake" 2>/dev/null; then
+        warn "Blackwell GPU (cc $cc) detected, but bundled Kokkos lacks BLACKWELL120 -- upgrading src/kokkos to 4.7.04"
+        if [[ $DRY -eq 1 ]]; then
+            say "  would run: git -C $dir/src/kokkos fetch --tags && git -C $dir/src/kokkos checkout 4.7.04"
+        elif git -C "$dir/src/kokkos" fetch --tags --quiet && git -C "$dir/src/kokkos" checkout 4.7.04 --quiet; then
+            ok "Idefix src/kokkos bumped to 4.7.04 (Blackwell ready)"
+        else
+            warn "could not upgrade $dir/src/kokkos automatically; run manually:"
+            say  "      git -C $dir/src/kokkos fetch --tags && git -C $dir/src/kokkos checkout 4.7.04"
+        fi
+    fi
+
     record_env "export IDEFIX_DIR=$dir"
 
     # Smoke test: build the Orszag-Tang MHD problem, which ships with Idefix.
@@ -544,8 +566,10 @@ do_idefix() {
     DONE+=(idefix)
     say "  GPU build (after the driver works):"
     say "      cmake \$IDEFIX_DIR -DIdefix_MHD=ON -DKokkos_ENABLE_CUDA=ON \\"
-    say "            -DKokkos_ARCH_<YOURARCH>=ON"
+    say "            -DKokkos_ARCH_<YOURARCH>=ON -DCMAKE_POLICY_VERSION_MINIMUM=3.5"
     say "      python -m hvi_emp doctor   # prints the right arch for your card"
+    say "  Note: Blackwell GPUs (RTX 50-series, cc >= 10.0) require src/kokkos >= 4.5"
+    say "        (handled above via tag 4.7.04) and CUDA >= 12.8."
 }
 
 # ---------------------------------------------------------------------------
