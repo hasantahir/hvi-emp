@@ -154,6 +154,7 @@ class PIConGPUConfig:
     gpu_memory_GB: float = 24.0
     dim: int = 3
     n_outputs: int = 100
+    probes_only: bool = False
     notes: list = field(default_factory=list)
 
     def __post_init__(self):
@@ -815,7 +816,9 @@ def write_file_output_param(cfg: PIConGPUConfig,
                             path: str | None = None) -> str:
     """What goes into the openPMD output."""
     text = _HEADER.format(what="openPMD output selection.")
-    text += """
+    species_list = ("Probes" if cfg.probes_only
+                    else "Probes, PIC_Electrons, PIC_Ions")
+    text += f"""
 #include "picongpu/fields/FieldB.hpp"
 #include "picongpu/fields/FieldE.hpp"
 #include "picongpu/fields/FieldJ.hpp"
@@ -823,12 +826,12 @@ def write_file_output_param(cfg: PIConGPUConfig,
 #include <pmacc/meta/conversion/MakeSeq.hpp>
 
 namespace picongpu
-{
+{{
     /** Probes carry the answer; the plume species are dumped so the charge
-     *  separation can be seen directly. Drop them from FileOutputParticles
-     *  if the output volume becomes the problem -- the probes are small.
+     *  separation can be seen directly. Set probes_only=True in long batch
+     *  campaigns to drop openPMD disk footprint from ~70 GB/run to <1 GB/run.
      */
-    using FileOutputParticles = MakeSeq_t<Probes, PIC_Electrons, PIC_Ions>;
+    using FileOutputParticles = MakeSeq_t<{species_list}>;
 
     /** Native EM fields only: avoids the derivedAttributes namespace rename
      *  across PIConGPU 0.7 -> 0.8+ (deriveField::derivedAttributes was moved)
@@ -838,7 +841,7 @@ namespace picongpu
     using NativeFileOutputFields = MakeSeq_t<FieldE, FieldB, FieldJ>;
     using FieldTmpSolvers = MakeSeq_t<>;
     using FileOutputFields = MakeSeq_t<NativeFileOutputFields, FieldTmpSolvers>;
-} // namespace picongpu
+}} // namespace picongpu
 """
     if path:
         with open(path, "w") as fh:
