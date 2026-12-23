@@ -10,15 +10,18 @@
 Run each written case with ``cd <case> && python run.py``; the module
 docstring of hvi_emp/solvers/warpx_scaling.py explains what is simulated.
 
-``shots.csv`` (set E) has the columns name, projectile, target, mass_kg,
-velocity_m_s, target_field_V_m.
+``shots.csv`` (set E) needs the columns speed_km_s, mass_fg, target and bias_V.
+The field at the target is taken as -bias_V / gap; the gap to the nearest
+grounded surface is an assumption unless the chamber geometry is known.
 """
 
 from __future__ import annotations
 
 import argparse
 import csv
+import os
 import sys
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -46,18 +49,32 @@ def _table(cases) -> None:
           f"real figure\n")
 
 
-def _shots(path: str) -> list:
+MATERIALS = {"tungsten": "W", "aluminium": "Al", "iron": "Fe"}
+
+
+def _shot(job) -> object:
     from hvi_emp import run_scenario
-    cases = []
+    i, r, gap, f_Hz = job
+    v, m = float(r["speed_km_s"]), float(r["mass_fg"])
+    name = f"E{i:02d}_{v:g}kms_{m:g}fg"
+    sc = run_scenario("Fe", MATERIALS.get(r["target"], r["target"]),
+                      mass=m * 1e-18, velocity=v * 1e3, expansion_model="2T")
+    try:
+        return case_from_expansion(name, sc.expansion,
+                                   -float(r["bias_V"]) / gap, f_Hz)
+    except ValueError as e:
+        return f"skipped {name}: {e}"
+
+
+def _shots(path: str, gap: float, f_Hz: float) -> list:
     with open(path, newline="", encoding="utf-8") as fh:
-        for r in csv.DictReader(fh):
-            sc = run_scenario(r["projectile"], r["target"],
-                              mass=float(r["mass_kg"]),
-                              velocity=float(r["velocity_m_s"]),
-                              expansion_model="2T")
-            cases.append(case_from_expansion(
-                r["name"], sc.expansion, float(r["target_field_V_m"] or 0)))
-    return cases
+        jobs = [(i, r, gap, f_Hz) for i, r in enumerate(csv.DictReader(fh), 1)]
+    with ProcessPoolExecutor(min(len(jobs), os.cpu_count() or 1)) as pool:
+        out = list(pool.map(_shot, jobs))
+    for c in out:
+        if isinstance(c, str):
+            print(c, file=sys.stderr)
+    return [c for c in out if not isinstance(c, str)]
 
 
 def _benchmark(dirs) -> int:
@@ -86,6 +103,10 @@ def main(argv=None) -> int:
     w.add_argument("sets", nargs="+", choices=sorted(RUN_SETS))
     s = sub.add_parser("shots", help="write set E from a table of real shots")
     s.add_argument("csv")
+    s.add_argument("--gap", type=float, default=0.05,
+                   help="target to nearest ground [m] (assumed: 0.05)")
+    s.add_argument("--frequency", type=float, default=916e6,
+                   help="receiver frequency [Hz], e.g. 315e6")
     for q in (w, s):
         q.add_argument("--out", default="runs/warpx")
     a = sub.add_parser("analyse", help="xi, cooling and field of runs")
@@ -103,7 +124,7 @@ def main(argv=None) -> int:
             _table(run_set(k))
         return 0
     if args.cmd in ("write", "shots"):
-        cases = _shots(args.csv) if args.cmd == "shots" else \
+        cases = _shots(args.csv, args.gap, args.frequency) if args.cmd == "shots" else \
             [c for k in args.sets for c in run_set(k)]
         for c in cases:
             write_case(c, args.out)

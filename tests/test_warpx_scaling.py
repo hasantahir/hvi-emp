@@ -6,6 +6,7 @@ the scaling of the run plan, and that the analysis recovers a known xi.
 
 import json
 import py_compile
+import sys
 from dataclasses import replace
 
 import numpy as np
@@ -51,7 +52,7 @@ def test_no_charge_separation_or_drift_is_imposed():
         assert np.array_equal(q[f"electrons_{a}"], q[f"ions_{a}"])
         drift = np.mean(q[f"electrons_u{a}"] - q[f"ions_u{a}"])
         assert abs(drift) < 5 * p["v_te"] / np.sqrt(len(q["w"]))
-    assert q["z" if "z" in q else "ions_z"].min() >= 0
+    assert q["ions_z"].min() >= 0
 
 
 def test_start_density_and_temperature():
@@ -212,3 +213,20 @@ def test_load_run_reads_warpx_columns(tmp_path):
     np.savetxt(d / "thermal.txt", np.ones((2, 12)))
     r = load_run(d)
     assert r["p"] == pytest.approx([-4e-18, -2e-18])
+
+
+def test_shots_table_becomes_run_directories(tmp_path, monkeypatch):
+    import importlib.util
+    from pathlib import Path
+    f = Path(__file__).resolve().parents[1] / "scripts" / "warpx_scaling.py"
+    spec = importlib.util.spec_from_file_location("warpx_scaling_cli", f)
+    cli = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, cli)    # for pickling _shot
+    spec.loader.exec_module(cli)
+    t = tmp_path / "shots.csv"
+    t.write_text("speed_km_s,mass_fg,target,bias_V\n35.3,3.9,tungsten,-1000\n")
+    assert cli.main(["shots", str(t), "--out", str(tmp_path / "r")]) == 0
+    d, = (tmp_path / "r").iterdir()
+    doc = json.loads((d / "case.json").read_text())
+    assert doc["plan"]["E0"] == pytest.approx(1000 / 0.05)
+    assert doc["plan"]["target_V"] < 0
