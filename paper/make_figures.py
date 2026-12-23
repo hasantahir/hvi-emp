@@ -45,18 +45,15 @@ sys.path.insert(0, str(ROOT))
 import numpy as np  # noqa: E402
 
 import hvi_emp  # noqa: E402
-from hvi_emp import run_scenario, velocity_sweep  # noqa: E402
+from hvi_emp import emission_at_frequency, run_scenario, velocity_sweep  # noqa: E402
 from hvi_emp import validation  # noqa: E402
 
-#: The reference case used throughout the talks: 1 pg iron on aluminium at
+#: The reference case used throughout the talks: 1 ng iron on aluminium at
 #: 50 km/s, sensor at 0.30 m (the Close et al. 2013 standoff).
 REFERENCE_CASE = dict(projectile="Fe", target="Al", mass=1e-12,
                       velocity=50e3, t_end=1e-5, r_sensor=0.30)
 CLOSE2013_E916 = 1.9e-3          # V/m at 916 MHz, 0.30 m (Close et al. 2013)
 BANDS = (315e6, 916e6)
-#: Above this the reduced-chain spectrum is set by the time grid, not the
-#: physics: it comes from a feature about two samples wide.
-F_RESOLVED = 200e6
 
 #: One place to apply a journal template. Widths are in inches.
 STYLE = {
@@ -213,34 +210,44 @@ def fig_charge_yield_vs_velocity():
 
 
 def fig_closure_bracket():
-    """Peak in-band field for each charge-separation closure vs Close 2013."""
-    names, e315, e916, gp = [], [], [], []
-    for closure in ("debye", "calibrated", "fletcher"):
-        for ground in (False, True):
-            sc = _reference(closure=closure, ground_plane=ground)
-            names.append(closure)
-            gp.append(int(ground))
-            e315.append(sc.bands[315e6]["E_peak"] if sc.bands[315e6]["reached"] else np.nan)
-            e916.append(sc.bands[916e6]["E_peak"] if sc.bands[916e6]["reached"] else np.nan)
-    cols = {"closure": names, "ground_plane": gp, "E_315MHz_V_m": e315,
-            "E_916MHz_V_m": e916, "close2013_E_916MHz_V_m": CLOSE2013_E916}
-    e916_free = [e for e, g in zip(e916, gp) if not g]
-    params = {"case": REFERENCE_CASE,
-              "bracket_916MHz_free_space": float(np.nanmax(e916_free) / np.nanmin(e916_free))}
+    """916 MHz field range against Close et al. (2013), at their masses.
+
+    Fe -> W at 50 km/s, 1-100 fg, for both expansion models.
+    """
+    masses = (1e-18, 1e-17, 1e-16)
+    cols = {"mass_kg": [], "expansion_model": [], "E_debye_V_m": [],
+            "E_fletcher_V_m": [], "close2013_E_916MHz_V_m": CLOSE2013_E916}
+    for model in ("1T", "2T"):
+        for m in masses:
+            cols["mass_kg"].append(m)
+            cols["expansion_model"].append(model)
+            exp = run_scenario("Fe", "W", mass=m, velocity=50e3,
+                               expansion_model=model).expansion
+            for closure in ("debye", "fletcher"):
+                b = emission_at_frequency(exp, 916e6, r_sensor=0.30,
+                                          closure=closure)
+                cols[f"E_{closure}_V_m"].append(
+                    b["E_peak"] if b["reached"] else np.nan)
+    lo, hi = np.array(cols["E_debye_V_m"]), np.array(cols["E_fletcher_V_m"])
+    params = {"projectile": "Fe", "target": "W", "velocity": 50e3,
+              "r_sensor": 0.30,
+              "contains_measurement": {
+                  f"{e} {m * 1e18:g} fg": bool(a <= CLOSE2013_E916 <= b)
+                  for e, m, a, b in zip(cols["expansion_model"],
+                                        cols["mass_kg"], lo, hi)}}
 
     def draw(plt):
         fig, ax = plt.subplots(figsize=(STYLE["single_column"], 2.4))
-        x = np.arange(3)
-        free = [i for i, g in enumerate(gp) if not g]
-        grnd = [i for i, g in enumerate(gp) if g]
-        ax.semilogy(x - 0.08, [e916[i] for i in free], "o", label="916 MHz, free space")
-        ax.semilogy(x + 0.08, [e916[i] for i in grnd], "s", label="916 MHz, ground plane")
-        ax.semilogy(x, [e315[i] for i in free], "^", label="315 MHz, free space")
+        for k, (model, shift) in enumerate((("1T", 0.88), ("2T", 1.14))):
+            sel = slice(3 * k, 3 * k + 3)
+            x = np.array(masses) * 1e18 * shift
+            ax.vlines(x, lo[sel], hi[sel], color=f"C{k}", lw=4, label=model)
+        ax.set(xscale="log", yscale="log", xlabel="projectile mass [fg]",
+               ylabel="916 MHz field at 0.30 m [V/m]")
         ax.axhline(CLOSE2013_E916, color="k", ls="--", lw=0.8,
                    label="Close et al. (2013)")
-        ax.set_xticks(x, ["debye", "calibrated", "fletcher"])
-        ax.set_ylabel("peak field at 0.30 m [V/m]")
-        ax.legend()
+        ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=3,
+                  columnspacing=1.0)
         ax.grid(alpha=0.3, which="both")
         return fig
 
@@ -249,31 +256,26 @@ def fig_closure_bracket():
 
 def fig_pulse_spectrum():
     """Reference-case E(t) and |E(f)| with the measured bands marked."""
-    sc = _reference(closure="calibrated")
+    sc = _reference()
     e = sc.emp
     cols_t = {"t_s": e.t, "E_t_V_m": e.E_t, "B_t_T": e.B_t}
     cols_f = {"f_Hz": e.f, "abs_E_spec": np.abs(e.E_spec), "psd": e.psd}
-    # Same definition as EMPResult.summary(): the maximum of the energy
-    # spectral density. The spectrum above ~200 MHz is a plateau set by the
-    # time grid (docs/physics/validation.md); do not read a peak off |E(f)|.
-    f_peak = float(e.f[np.argmax(e.psd)])
-    low = (e.f > 0) & (e.f < F_RESOLVED)
-    f_peak_low = float(e.f[low][np.argmax(e.psd[low])])
-    params = {"case": REFERENCE_CASE, "closure": "calibrated",
-              "f_peak_Hz": f_peak,
-              "f_peak_below_resolved_limit_Hz": f_peak_low,
-              "resolved_limit_Hz": F_RESOLVED,
+    # There is no spectral peak to report: the source spectrum rises to the
+    # plasma frequency at the transition (~1e14 Hz). Peak field is defined by
+    # the receiver bandwidth, which is recorded with it.
+    params = {"case": REFERENCE_CASE, "closure": "debye",
+              "bandwidth_Hz": e.bandwidth,
+              "f_pe_transition_Hz": float(e.diagnostics["f_pe_transition"]),
               "peak_field_V_m": float(e.peak_field)}
 
     def draw(plt):
         fig, ax = plt.subplots(1, 2, figsize=(STYLE["double_column"], 2.3))
-        ax[0].plot(e.t * 1e6, e.E_t)
-        ax[0].set(xlabel=r"t [$\mu$s]", ylabel="E [V/m]")
+        ax[0].plot(e.t * 1e9, e.E_t)
+        ax[0].set(xlabel="t [ns]", ylabel="E [V/m]", xlim=(-5, 20))
         ax[1].loglog(e.f[1:], e.psd[1:])
         for b in BANDS:
             ax[1].axvline(b, color="k", ls=":", lw=0.8)
-        ax[1].axvline(f_peak_low, color="C3", lw=0.6)
-        ax[1].axvspan(F_RESOLVED, e.f[-1], color="0.9", zorder=0)
+        ax[1].axvspan(e.bandwidth, e.f[-1], color="0.9", zorder=0)
         ax[1].set(xlabel="f [Hz]", ylabel="energy spectral density")
         for a in ax:
             a.grid(alpha=0.3, which="both")

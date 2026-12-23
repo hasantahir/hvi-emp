@@ -190,7 +190,8 @@ def check_charge_yield() -> list[Check]:
             known_open="""
 This number is for the DEFAULT linear-EOS one-temperature chain (~6.74 vs 3.48
 observed). Switching on the higher-fidelity Phase 2 closures resolves most of
-the discrepancy without any fitted parameters:
+the discrepancy (n_decay = 2; over its physical range 1.5-3 the last row spans
+3.2 to 4.6):
 
   * linear EOS + 1T (default)    : beta = 6.74
   * linear EOS + 2T              : beta = 5.14  (within 1.5x of 3.48)
@@ -215,7 +216,7 @@ and is left OPEN here without widening the tolerance.
     i = int(np.argmin(np.abs(v - 50e3)))
     if Q[i] > 0:
         out.append(Check(
-            "absolute charge yield, Fe->Al, 1 pg, 50 km/s",
+            "absolute charge yield, Fe->Al, 1 ng, 50 km/s",
             Q[i], empirical_charge_yield(1e-12, 50e3, "fe_on_al"), "C", 30.0,
             "Ratcliff et al., Adv. Space Res. 20, 1471 (1997) prefactor",
             "empirical prefactors scatter by ~1 order of magnitude between "
@@ -233,11 +234,9 @@ def check_emp_amplitude() -> list[Check]:
     configuration, predicted 9.8 mV/m -- 5x high, as they note.
 
     The two charge-separation closures in `emp.separation_from_shell` bracket
-    the measurement: the conservative Debye-scale displacement underpredicts,
-    the Fletcher bulk-drift assumption overpredicts, and the measurement lies
-    between them.  That bracket, rather than either single number, is the
-    honest statement of what this framework can say about absolute EMP
-    amplitude.
+    the possible amplitudes.  That range, rather than either single number, is
+    the honest statement of what this framework can say about absolute EMP
+    amplitude; whether it contains the measurement is itself a check.
     """
     out: list[Check] = []
     mass, vel = 1e-16, 50e3          # inside the Close et al. range
@@ -260,21 +259,26 @@ def check_emp_amplitude() -> list[Check]:
             float(np.sqrt(lo * hi)), ref, "V/m", 5.0,
             "Close et al., Phys. Plasmas 20, 092102 (2013)",
             f"bracket: Debye closure {lo:.2e}, Fletcher closure {hi:.2e} V/m; "
-            f"the measurement {ref:.2e} lies between them, and Fletcher & "
+            f"measured {ref:.2e}; Fletcher & "
             "Close's own DG-PIC gave 9.8e-3 V/m",
             known_open="""
-After fixing Stage 1 -> Stage 2 mass conservation (expanding `m_plasma` rather
-than total `m_vapour`, which previously inflated the plume mass and dipole
-amplitude by ~2x), the uncalibrated free-space 1T geometric mean sits at
-~1.7e-4 V/m (11x below Close 2013), while the bracket [8.8e-6, 3.2e-3] V/m
-still encloses the 1.9e-3 V/m measurement (and `ground_plane=True` doubles it
-for a conducting target panel). Left OPEN without widening the tolerance.
+Run at 100 fg, the top of the measured range, with the default one-temperature
+expansion. That closure cools the electrons adiabatically to below 1 K by the
+time the plume resonates at 916 MHz, and the dipole moment is proportional to
+T_e. Up to v1.0.0 this read 1.7e-4 V/m because the temperature stopped at the
+100 K edge of the ionisation table. With the two-temperature expansion the
+same impact gives 1.0e-5 (Debye) to 4.1e-3 V/m (Fletcher).
 """,
             refs=("close2013", "fletcher_close2017")))
         out.append(Check(
             "measurement lies inside the closure bracket (1 = yes)",
             1.0 if lo <= ref <= hi else 0.0, 1.0, "-", 1.0,
             "Close et al. (2013) vs the two closures of this framework",
+            known_open="""
+The upper closure falls short of 1.9e-3 V/m. This passed before only because
+of the 100 K table edge described above. With the two-temperature expansion
+the bracket contains the measurement at 100 fg but not at 1 or 10 fg.
+""",
             refs=("close2013",)))
     return out
 

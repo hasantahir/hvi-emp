@@ -13,7 +13,8 @@ import numpy as np
 
 from .coupling import (ChargingResult, CouplingResult, anomaly_assessment,
                        couple_to_structure, simulate_charging)
-from .emp import EMPResult, emission_at_frequency, simulate_emp
+from .emp import (DEFAULT_BANDWIDTH, EMPResult, emission_at_frequency,
+                  simulate_emp)
 from .expansion import ExpansionResult, simulate_expansion
 from .impact import ImpactResult, Projectile, empirical_charge_yield, simulate_impact
 from .magnetic import DiamagneticCavityResult, simulate_diamagnetic_cavity
@@ -89,6 +90,7 @@ def run_scenario(projectile_material: str | Material,
                  r_sensor: float = 0.30,
                  theta_deg: float = 90.0,
                  f_max: float = 5.0e9,
+                 bandwidth: float = DEFAULT_BANDWIDTH,
                  separation_factor: float = 1.0,
                  closure: str = "debye",
                  ground_plane: bool = False,
@@ -129,6 +131,11 @@ def run_scenario(projectile_material: str | Material,
     include_neutral_collisions : bool
         Include electron-neutral collisions (nu_en) alongside Coulomb
         collisions (nu_ei) when locating the collisionless transition.
+    f_max : float
+        Upper end of the reported EMP spectrum [Hz]. Plotting range only.
+    bandwidth : float
+        Receiver bandwidth [Hz] for the waveform, peak field and Stage-4
+        coupling. See `emp.simulate_emp`.
     ground_plane : bool
         Include the 2x conducting target-panel image dipole enhancement in
         Stage 3 (and in the diamagnetic-cavity moment when ``B0 > 0``).
@@ -221,6 +228,7 @@ def run_scenario(projectile_material: str | Material,
     # --- Stage 3 ----------------------------------------------------------
     sc.emp = simulate_emp(sc.expansion, r_sensor=r_sensor,
                           theta_deg=theta_deg, f_max=f_max,
+                          bandwidth=bandwidth,
                           separation_factor=separation_factor,
                           closure=closure, ground_plane=ground_plane,
                           apply_plasma_cutoff=apply_plasma_cutoff)

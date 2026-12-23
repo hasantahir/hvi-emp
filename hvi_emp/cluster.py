@@ -53,7 +53,7 @@ __all__ = ["Scheduler", "SlurmScheduler", "LocalScheduler", "SCHEDULERS",
            "write_job_script", "submit", "scheduler_available"]
 
 #: Rough per-scenario cost [s] on one core, measured on the reference case
-#: (1 pg Fe -> Al at 50 km/s) after the vectorisation work. Used only to size
+#: (1 ng Fe -> Al at 50 km/s) after the vectorisation work. Used only to size
 #: a walltime request, so a factor of two is fine; the safety margin below is
 #: what actually protects the job.
 SECONDS_PER_SCENARIO = {"1T": 4.0, "2T": 20.0}

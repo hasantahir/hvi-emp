@@ -23,7 +23,7 @@ What is simulated and what is not
 
 The scale, stated plainly
 -------------------------
-MD reaches nm-scale projectiles over ~100 ps. A 1 pg micrometeoroid is ~10^13
+MD reaches nm-scale projectiles over ~100 ps. A 1 ng micrometeoroid is ~10^13
 atoms and its plume evolves over microseconds, so this is six orders of
 magnitude below the case the rest of the framework models. It is a real
 picture of a small impact, not a small picture of a real one.
