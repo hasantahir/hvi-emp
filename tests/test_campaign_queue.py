@@ -7,8 +7,6 @@ import sys
 import time
 from pathlib import Path
 
-import pytest
-
 _SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "campaign_queue.py"
 _SPEC = importlib.util.spec_from_file_location("campaign_queue", _SCRIPT)
 cq = importlib.util.module_from_spec(_SPEC)
@@ -122,10 +120,13 @@ def test_cpu_headroom_respects_external_load():
     assert dec == "run"
 
 
-def test_end_to_end_dag_execution_and_post_cmd(tmp_path):
+def test_end_to_end_dag_execution_and_post_cmd(tmp_path, monkeypatch):
     q = tmp_path / "queue.json"
     marker = tmp_path / "order.txt"
     post_marker = tmp_path / "post.txt"
+
+    # Keep the test independent of host CPU load / disk space on CI runners.
+    monkeypatch.setattr(cq, "probe_system", lambda *_a, **_kw: _sysinfo(load_1m=0.0))
 
     assert cq.main(["init", str(q)]) == 0
     assert cq.main([

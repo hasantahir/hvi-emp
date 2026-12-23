@@ -282,9 +282,12 @@ class TestParticleScene:
             assert f"COLOUR_BY = {name!r}" in t
 
     def test_log_scaled_arrays_are_flagged_as_such(self):
-        """fragment_atoms spans decades; T_eV does not."""
+        """fragment_atoms and T_eV span decades; already-log or linear arrays stay linear."""
         assert PARTICLE_STYLE["fragment_atoms"]["log"] is True
-        assert PARTICLE_STYLE["T_eV"]["log"] is False
+        assert PARTICLE_STYLE["T_eV"]["log"] is True
+        assert PARTICLE_STYLE["T_eV"]["range_lo"] > 0.0
+        assert PARTICLE_STYLE["log10_electron_density"]["log"] is False
+        assert PARTICLE_STYLE["speed"]["log"] is False
 
     def test_inferred_quantities_are_labelled_in_the_legend(self):
         for name in ("Zbar", "log10_electron_density"):
