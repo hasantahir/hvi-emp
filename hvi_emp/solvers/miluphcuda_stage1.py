@@ -360,6 +360,29 @@ fi
     }
 
 
+def _saha_temperature(table, n_heavy: np.ndarray, u_atom: np.ndarray,
+                      chunk: int = 20000) -> np.ndarray:
+    """Vectorised `IonisationTable.temperature` for arrays of particles [K].
+
+    Clamps to the table's temperature range at both ends.
+    """
+    logn, logT, grid = table.logn, table.logT, table.log_u_grid
+    ln = np.clip(np.log10(n_heavy), logn[0], logn[-1])
+    i = np.clip(np.searchsorted(logn, ln, side="right") - 1, 0, len(logn) - 2)
+    w = (ln - logn[i]) / (logn[i + 1] - logn[i])
+    out = np.empty(len(ln))
+    for a in range(0, len(ln), chunk):
+        s = slice(a, a + chunk)
+        ii, ww = i[s], w[s, None]
+        col = (1.0 - ww) * grid[ii] + ww * grid[ii + 1]
+        lu = np.clip(np.log(u_atom[s]), col[:, 0], col[:, -1])
+        j = np.clip((col <= lu[:, None]).sum(axis=1) - 1, 0, len(logT) - 2)
+        row = np.arange(len(lu))
+        f = (lu - col[row, j]) / (col[row, j + 1] - col[row, j])
+        out[s] = 10.0 ** (logT[j] + f * (logT[j + 1] - logT[j]))
+    return out
+
+
 def postprocess_sph_frame(pos: np.ndarray, vel: np.ndarray, mass: np.ndarray,
                           rho: np.ndarray, e_int: np.ndarray,
                           material: Material | str = "Al",
@@ -368,8 +391,10 @@ def postprocess_sph_frame(pos: np.ndarray, vel: np.ndarray, mass: np.ndarray,
     """Infer non-ideal Saha plasma state per SPH particle and optionally write VTP.
 
     Uses `hvi_emp`'s non-ideal Saha table (Griem/Ebeling continuum lowering)
-    applied locally to each SPH particle's density ``rho`` and thermal
-    internal energy ``e_int`` above the sublimation energy floor.
+    applied locally to each SPH particle's density ``rho`` and internal energy
+    ``e_int``. Temperature is found by inverting the table's u(n, T), so
+    ``E_sublimation + u(n, T) / m_atom`` returns ``e_int`` for every particle
+    above the boiling point, ionisation energy included.
     """
     mat = get_material(material) if isinstance(material, str) else material
     table = get_table(mat)
@@ -381,23 +406,17 @@ def postprocess_sph_frame(pos: np.ndarray, vel: np.ndarray, mass: np.ndarray,
     vel = np.asarray(vel, dtype=np.float64)
 
     n_heavy = np.maximum(rho / mat.m_atom, 1.0)
-    # Estimate temperature [K] from thermal energy (with solid cv below E_sub,
-    # ideal monatomic gas + ionisation above E_sub).
-    e_therm = np.maximum(e_int - 0.5 * mat.E_sublimation, 0.0)
-    T_K = np.where(
-        e_int > mat.E_sublimation,
-        (2.0 / 3.0) * (e_int - mat.E_sublimation) * mat.m_atom / K_B,
-        e_int / max(mat.cv_solid, 100.0),
-    )
-    T_K = np.clip(T_K, 300.0, 2.0e6)
-    Zbar = table.Zbar(n_heavy, T_K)
-    # Self-consistent adjustment for free-electron degrees of freedom
-    T_K = np.where(
-        e_int > mat.E_sublimation,
-        (2.0 / 3.0) * e_therm * mat.m_atom / (K_B * (1.0 + Zbar)),
-        T_K,
-    )
-    T_K = np.clip(T_K, 300.0, 2.0e6)
+    # Energy above free atoms is shared between translation, excitation and
+    # ionisation by the Saha table. Between E_sublimation and that of vapour at
+    # T_vap the material is two-phase, and stays at T_vap; so does condensed
+    # material hot enough to boil.
+    T_K = np.minimum(e_int / max(mat.cv_solid, 100.0), mat.T_vap)
+    hot = e_int > mat.E_sublimation
+    if np.any(hot):
+        u_atom = (e_int[hot] - mat.E_sublimation) * mat.m_atom
+        T_K[hot] = np.maximum(_saha_temperature(table, n_heavy[hot], u_atom),
+                              mat.T_vap)
+    T_K = np.maximum(T_K, 1.0)
     Zbar = table.Zbar(n_heavy, T_K)
     T_eV = T_K / (EV / K_B)
     n_e = np.maximum(Zbar * n_heavy, 0.0)
