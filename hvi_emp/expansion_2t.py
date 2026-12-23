@@ -7,7 +7,7 @@ Saha at every step and applies freeze-out afterwards, as a post-process.  Two
 measurements say that is the wrong order of operations for this problem:
 
 1. **The charge freezes exactly where electrons and ions decouple.**  For a
-   1 pg Fe impact on Al at 50 km/s the bulk of the recombination -- Zbar
+   1 ng Fe impact on Al at 50 km/s the bulk of the recombination -- Zbar
    falling from 0.21 to 0.023, which is where essentially all the charge is
    lost -- happens between 12 and 28 ns, and over that same window the ratio
    of the electron-ion equilibration time to the expansion time rises from

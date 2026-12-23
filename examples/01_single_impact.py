@@ -70,7 +70,7 @@ ax[1, 2].semilogx(c.t, c.phi_float, label="floating potential")
 ax[1, 2].set(xlabel="t [s]", ylabel="V", title="Surface charging")
 ax[1, 2].legend(); ax[1, 2].grid(alpha=.3)
 
-fig.suptitle("Fe (1 pg) -> Al at 50 km/s", fontsize=13)
+fig.suptitle("Fe (1 ng) -> Al at 50 km/s", fontsize=13)
 fig.tight_layout()
 fig.savefig(figures_dir() / "01_single_impact.png", dpi=140)
 if plt:

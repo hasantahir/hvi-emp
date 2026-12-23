@@ -30,7 +30,8 @@ from hvi_emp import (ALUMINIUM, IRON, TUNGSTEN, Projectile, dipole_field,
                      dust_optical_depth, get_table, hugoniot_state,
                      impedance_match, phase_thresholds, plasma_frequency,
                      run_scenario, saha_solve, simulate_expansion,
-                     simulate_impact, simulate_emp, debye_length)
+                     simulate_impact, simulate_emp, debye_length,
+                     couple_to_structure, emission_at_frequency)
 from hvi_emp.constants import C_LIGHT, EPS_0, E_CHARGE, K_B, MU_0
 from hvi_emp.coupling import UPSET_THRESHOLDS
 from hvi_emp.eos import (cohesive_energy_vinet, cold_energy, cold_pressure,
@@ -1014,34 +1015,23 @@ def test_hemisphere_factor_doubles_the_plume_density():
 
 
 # --------------------------------------------------------------------------
-# The calibrated charge-separation closure
+# Charge-separation closures
 # --------------------------------------------------------------------------
 
-def test_calibrated_closure_reproduces_the_measurement():
-    """xi = 30 is fixed by Close 2013, and E is exactly linear in it.
-
-    This test is deliberately NOT a validation of the physics -- it cannot
-    be, because the number was chosen to make it pass. What it guards is
-    that the calibration stays wired to the measurement it came from, so a
-    later change to the dipole model shows up here instead of silently
-    shifting the absolute amplitude.
-    """
-    from hvi_emp.emp import CALIBRATED_XI
-    MEASURED = 1.9e-3          # V/m at 916 MHz, 0.30 m
-    sc = run_scenario("Fe", "Al", mass=1e-12, velocity=50e3,
-                      closure="calibrated")
-    E = sc.bands[916e6]["E_peak"]
-    assert E == pytest.approx(MEASURED, rel=0.10), \
-        f"calibrated closure gives {E:.3e}, calibration target {MEASURED:.3e}"
-    assert CALIBRATED_XI == 30.0
+def test_fixed_xi_closure_warns_that_its_calibration_is_withdrawn():
+    from hvi_emp.emp import CALIBRATED_XI, separation_from_shell
+    args = (1e16, 1.0, 1e-4, 1e6, 1e-3)
+    assert separation_from_shell(*args, closure="calibrated").delta == \
+        pytest.approx(CALIBRATED_XI * separation_from_shell(*args).delta)
+    exp = run_scenario("Fe", "Al", mass=1e-12, velocity=50e3).expansion
+    with pytest.warns(UserWarning, match="not a calibration"):
+        emission_at_frequency(exp, 916e6, closure="calibrated")
+    with pytest.warns(UserWarning, match="not a calibration"):
+        simulate_emp(exp, closure="calibrated")
 
 
 def test_field_is_exactly_linear_in_the_separation_factor():
-    """Linearity is why one measurement determines xi with no fit freedom.
-
-    If this ever stops holding, the calibration argument in
-    docs/physics/validation.md is void.
-    """
+    """An amplitude scales one-for-one with xi (and, as p ~ xi T_e, with T_e)."""
     E = []
     for xi in (1.0, 2.0, 4.0):
         sc = run_scenario("Fe", "Al", mass=1e-12, velocity=50e3,
@@ -1052,7 +1042,7 @@ def test_field_is_exactly_linear_in_the_separation_factor():
 
 
 def test_calibrated_sits_between_the_two_first_principles_closures():
-    """The bracket is real and the calibration lies inside it."""
+    """The two bounds are ordered and far apart."""
     out = {}
     for c in ("debye", "calibrated", "fletcher"):
         sc = run_scenario("Fe", "Al", mass=1e-12, velocity=50e3, closure=c)
@@ -1060,15 +1050,11 @@ def test_calibrated_sits_between_the_two_first_principles_closures():
     assert out["debye"] < out["calibrated"] < out["fletcher"]
     bracket = out["fletcher"] / out["debye"]
     assert bracket > 100, f"bracket collapsed to {bracket:.0f}x -- the two " \
-                          f"closures should still differ by ~184x"
+                          f"closures should differ by decades"
 
 
 def test_default_closure_is_unchanged():
-    """Adding `calibrated` must not silently move existing results.
-
-    A number that rests on one measurement should be opted into, not
-    inherited.
-    """
+    """The default stays the conservative closure."""
     a = run_scenario("Fe", "Al", mass=1e-12, velocity=50e3)
     b = run_scenario("Fe", "Al", mass=1e-12, velocity=50e3, closure="debye")
     assert a.bands[916e6]["E_peak"] == pytest.approx(
@@ -1082,9 +1068,74 @@ def test_unknown_closure_names_the_alternatives():
 
 
 def test_calibration_carries_its_provenance():
-    """A calibrated number must say where it came from."""
+    """The fixed xi must say where it came from and that it is withdrawn."""
     from hvi_emp.emp import CALIBRATION_SOURCE
     assert "Close" in CALIBRATION_SOURCE and "2013" in CALIBRATION_SOURCE
+    assert "Withdrawn" in CALIBRATION_SOURCE
+
+
+# --------------------------------------------------------------------------
+# Results must not depend on the numerical grid
+# --------------------------------------------------------------------------
+
+@pytest.fixture(scope="module")
+def reference_2t():
+    return run_scenario("Fe", "Al", mass=1e-12, velocity=50e3,
+                        expansion_model="2T").expansion
+
+
+def _emp_outputs(exp, **kw):
+    e = simulate_emp(exp, **kw)
+    c = couple_to_structure(e)
+    return np.array([e.peak_field, e.energy_radiated, c.V_loop_peak,
+                     c.V_monopole_peak])
+
+
+@pytest.mark.parametrize("kw", [dict(f_max=1e9), dict(f_max=5e10),
+                                dict(f_max=1e12), dict(n_freq=1024)])
+def test_field_and_voltage_do_not_depend_on_the_plotted_grid(reference_2t, kw):
+    """Regression: loop voltage rose 0.27 mV -> 9.2 V as f_max went 1 -> 50 GHz."""
+    assert _emp_outputs(reference_2t, **kw) == pytest.approx(
+        _emp_outputs(reference_2t), rel=1e-5)
+
+
+def test_field_is_converged_in_the_number_of_epochs(reference_2t):
+    a = _emp_outputs(reference_2t, n_epochs=200)
+    b = _emp_outputs(reference_2t, n_epochs=800)
+    assert a == pytest.approx(b, rel=0.03)
+
+
+def test_peak_field_responds_to_the_declared_bandwidth(reference_2t):
+    """The spectrum rises, so the bandwidth is a real input, not a grid."""
+    lo = simulate_emp(reference_2t, bandwidth=0.5e9)
+    hi = simulate_emp(reference_2t, bandwidth=2.0e9)
+    assert hi.peak_field > 2.0 * lo.peak_field
+    assert lo.bandwidth == 0.5e9
+
+
+def test_no_spectral_peak_is_reported_at_the_grid_edge(reference_2t):
+    """Regression: 65 MHz and 3.7 GHz 'peaks' were set by the grid."""
+    for f_max in (1e9, 5e9, 5e10):
+        assert simulate_emp(reference_2t, f_max=f_max).spectral_peak is None
+
+
+def test_temperature_inversion_has_no_floor_below_the_table():
+    """Regression: T stopped at 100 K, the coldest tabulated value."""
+    tab = get_table(ALUMINIUM)
+    for T in (50.0, 1.0, 1e-3):
+        assert tab.temperature(1e20, 1.5 * K_B * T) == pytest.approx(T, rel=1e-6)
+        assert tab.temperature(1e20, tab.u(1e20, T)) == pytest.approx(T, rel=1e-6)
+    assert tab.temperature(1e20, 0.0) == 0.0
+
+
+def test_late_1t_plume_cools_adiabatically():
+    """Neutral monatomic gas: T ~ n^(2/3), with nothing holding it up."""
+    exp = run_scenario("Fe", "Al", mass=1e-12, velocity=50e3,
+                       t_end=1e-5).expansion
+    n = len(exp.t)
+    a, b = int(0.8 * n), n - 1
+    slope = np.log(exp.T[b] / exp.T[a]) / np.log(exp.n_h[b] / exp.n_h[a])
+    assert slope == pytest.approx(2.0 / 3.0, abs=0.02)
 
 
 # --------------------------------------------------------------------------

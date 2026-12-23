@@ -50,13 +50,12 @@ imp  = simulate_impact(proj, ALUMINIUM, eos_model="tillotson", warn=False)
 exp  = simulate_expansion_2t(imp, aspect0=0.5)
 cav  = simulate_diamagnetic_cavity(exp, B0=30e-6)
 
-# Bracket EMP amplitude across the three closures without re-running Stages 1-2
+# Bracket EMP amplitude between the two closures without re-running Stages 1-2
 emp_low = simulate_emp(exp, r_sensor=0.30, closure="debye")
-emp_cal = simulate_emp(exp, r_sensor=0.30, closure="calibrated")
 emp_hi  = simulate_emp(exp, r_sensor=0.30, closure="fletcher")
 
 chg = simulate_charging(exp, standoff=0.10, initial_potential=-200.0)
-cpl = couple_to_structure(emp_cal, cavity=cav, shielding_dB=40.0, aperture_length=0.05)
+cpl = couple_to_structure(emp_hi, cavity=cav, shielding_dB=40.0, aperture_length=0.05)
 verdict = anomaly_assessment(chg, cpl)
 ```
 
@@ -163,5 +162,5 @@ All scripts in `examples/` run from the repository root and print full numerical
 | Shock pressure & vaporisation thresholds | **High** (validated to ~1–2% on Al with zero free parameters) | Use `eos_model="tillotson"` or `TabularEOS` above ~30 km/s |
 | Relative comparisons & mass/velocity scaling | **High** | Reliable for ranking materials, geometries, and operating regimes |
 | Absolute frozen charge yield $Q_{\rm frozen}$ | **~1 decade** | Quote `expansion.Q_final`, not `impact.Q_free` |
-| Absolute EMP amplitude & induced voltage | **~2 decades (~191× closure bracket)** | Always quote `debye`–`fletcher` bracket; verify with PIC when critical |
+| Absolute EMP amplitude & induced voltage | **2 decades or more** | Quote the `debye`–`fletcher` range, use `expansion_model="2T"`, state the `bandwidth`; verify with PIC when critical |
 | Emitted RF spectral peak frequency | **Open problem** | Resonant-shell narrowband response maps to experimental antenna bands; unconstrained transition-epoch $f_{pe}$ sits orders of magnitude higher |

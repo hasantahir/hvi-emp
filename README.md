@@ -26,7 +26,7 @@ HVI_EMP_WORKERS=1 python -m hvi_emp doctor
 python -m hvi_emp validate
 ```
 
-Run a reference hypervelocity impact (1 pg Fe → Al at 50 km/s, normal incidence):
+Run a reference hypervelocity impact (1 ng Fe → Al at 50 km/s, normal incidence):
 
 ```bash
 python -m hvi_emp run --projectile Fe --target Al --mass 1e-12 --velocity 50e3 --eos-model tillotson --expansion-model 2T
@@ -65,16 +65,16 @@ Each stage consumes a compact physical state from the preceding stage, allowing 
 
 ## Validation Snapshot
 
-Every physics module is verified against both internal conservation laws (`scripts/physics_audit.py`: **575 / 575** invariants passing) and published experimental or hydrocode benchmarks (`python -m hvi_emp validate`: **34 / 36** passing, 2 explicitly tracked open items).
+Every physics module is verified against both internal conservation laws (`scripts/physics_audit.py`: **575 / 575** invariants passing) and published experimental or hydrocode benchmarks (`python -m hvi_emp validate`: **33 / 36** passing, 3 explicitly tracked open items).
 
 | Quantity | Model | Reference | Source |
 | :--- | :--- | :--- | :--- |
 | Al shock thresholds (linear / Tillotson) | 94 / 374 / 1504 GPa (84 / 161 / 587 GPa) | 80–95 / 165–380 / 500–1500 GPa | Ahrens & O'Keefe (1972); SESAME |
 | Fe → Al charge-yield velocity exponent $\beta$ (40–72 km/s) | 4.12 (Tillotson + 2T) / 6.74 (linear + 1T) | 3.48 ± 0.4 | Close et al. (2013) |
-| Fe → W 916 MHz narrowband E-field at 0.3 m | Bracketed by $\delta = \xi\lambda_D$ ($\xi = 1\text{–}100$, calibrated $\xi = 30$) | 1.9 mV/m | Close et al. (2013); Fletcher & Close (2017) |
+| Fe → W 916 MHz narrowband E-field at 0.3 m | 0.0097–3.9 mV/m (100 fg, 2T, `debye`–`fletcher`); default 1T falls below (`OPEN`) | 1.9 mV/m | Close et al. (2013); Fletcher & Close (2017) |
 | W → Al 40 km/s multi-species Saha $T_e$ | 0.94 eV | ~1.0 eV | Fletcher (2021) |
 
-> **Scope & Uncertainty:** Absolute EMP amplitude carries a ~191× closure uncertainty across the $\delta = \xi\lambda_D$ bracket because charge-separation dynamics are not resolved in the reduced model. Use PIC (`PIConGPU` or `WarpX`) to replace this closure when absolute field amplitude is critical. See [Validation & Uncertainty](docs/physics/validation.md) for the full breakdown of all 36 checks and open physics gaps.
+> **Scope & Uncertainty:** Absolute EMP amplitude is uncertain by two or more orders of magnitude because charge separation and late electron cooling are not resolved in the reduced model. Use PIC (`PIConGPU` or `WarpX`) to replace this closure when absolute field amplitude is critical. See [Validation & Uncertainty](docs/physics/validation.md) for the full breakdown of all 36 checks and open physics gaps.
 
 ---
 
@@ -92,7 +92,7 @@ Every physics module is verified against both internal conservation laws (`scrip
 
 ### Physics & Verification
 - [Physical Model & Theory](docs/physics/theory.md) — Equations, closures, citations, and explicit modelling boundaries across Stages 1–4.
-- [Validation & Uncertainty](docs/physics/validation.md) — Benchmark suite (36 cases, `--csv` DOI export), physics audit (575 invariants), Tillotson + 2T $\beta$ progression, and the ~191× EMP closure bracket.
+- [Validation & Uncertainty](docs/physics/validation.md) — Benchmark suite (36 cases, `--csv` DOI export), physics audit (575 invariants), Tillotson + 2T $\beta$ progression, and the EMP closure uncertainty.
 - [Materials & Equations of State](docs/physics/materials.md) — Built-in YAML material library, physics-bound validation, custom materials, and `TabularEOS` (SESAME/ANEOS).
 - [Paper Figures & Reproducibility](paper/README.md) — Reproducible manuscript figures, CSV data tables, and checksummed manifest (`python paper/make_figures.py`).
 

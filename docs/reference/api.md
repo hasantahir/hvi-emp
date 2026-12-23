@@ -32,7 +32,8 @@ run_scenario(
     # Stage 3 — EMP Radiation
     r_sensor: float = 0.30,                   # sensor distance [m]
     theta_deg: float = 90.0,                  # angle from plume axis [deg]
-    f_max: float = 5.0e9,                     # upper frequency grid [Hz]
+    f_max: float = 5.0e9,                     # top of the plotted spectrum [Hz]
+    bandwidth: float = 1.0e9,                 # receiver bandwidth for peak field & coupling [Hz]
     separation_factor: float = 1.0,           # multiplier xi on delta = xi * lambda_D
     closure: str = "debye",                   # "debye" | "calibrated" | "fletcher"
     ground_plane: bool = False,               # 2x conducting target image dipole
@@ -87,8 +88,8 @@ run_scenario(
 
 ### Stage 3: `hvi_emp.emp`
 
-- `simulate_emp(expansion, *, r_sensor=0.30, theta_deg=90.0, f_max=5.0e9, separation_factor=1.0, closure="debye", ground_plane=False, apply_plasma_cutoff=False) -> EMPResult`
-  - Key `EMPResult` fields: `t`, `E_t`, `B_t`, `f`, `E_spec`, `B_spec`, `psd`, `peak_field`, `energy_radiated`, `r_sensor`, `theta_deg`, and method `.band_field(f_lo, f_hi)`.
+- `simulate_emp(expansion, *, r_sensor=0.30, theta_deg=90.0, f_max=5.0e9, bandwidth=1.0e9, separation_factor=1.0, closure="debye", ground_plane=False, apply_plasma_cutoff=False) -> EMPResult`
+  - Key `EMPResult` fields: `t`, `E_t`, `B_t`, `f`, `E_spec`, `B_spec`, `psd`, `bandwidth`, `band_f`, `band_E_spec`, `spectral_peak` (`None` at a grid edge), `peak_field`, `energy_radiated`, `r_sensor`, `theta_deg`, and method `.band_field(f_lo, f_hi)`.
 - `emission_at_frequency(expansion, freq_Hz, *, r_sensor=0.30, theta_deg=90.0, separation_factor=1.0, closure="debye", ground_plane=False) -> dict`
   - Returns `{"reached": bool, "E_peak": float, "n_e": float, "t": float, "kr": float, ...}`.
 

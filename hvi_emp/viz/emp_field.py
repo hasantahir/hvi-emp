@@ -19,18 +19,18 @@ already computed -- not a new physical claim.
 Three things this module will not let you forget, because each of them
 makes the picture mean less than it looks like it means:
 
-1. **Scale.** For the reference case the spectral peak is ~77 MHz, so
-   lambda ~ 3.9 m, against a plume of ~1 mm: the source is a POINT compared
-   with the wave. That is exactly why a dipole approximation is legitimate,
+1. **Scale.** The pulse is drawn as a receiver of finite bandwidth sees it
+   (1 GHz by default), so lambda ~ 0.3 m, against a plume of ~1 mm: the
+   source is a POINT compared with the wave. That is exactly why a dipole approximation is legitimate,
    and it means the wavefront animation lives at METRE scale -- some three
    to four orders of magnitude larger than any plume image. It is a
-   different picture of the same event, not a zoomed-out one. (The 916 MHz
-   that appears elsewhere in this package is the resonance the WarpX bridge
-   targets, not this scenario's spectral peak; do not conflate them.)
+   different picture of the same event, not a zoomed-out one. (The
+   dominant frequency is set by the receiver: the source spectrum itself
+   keeps rising towards ~1e14 Hz.)
 
-2. **Amplitude.** `docs/physics/validation.md` documents a 184x bracket on the
-   radiated amplitude, dominated by one closure parameter. The shape of the
-   pulse and its spectrum are far better constrained than its height. Colour
+2. **Amplitude.** `docs/physics/validation.md` documents a bracket of two or more
+   orders of magnitude on the radiated amplitude, from charge separation and
+   electron temperature. Colour
    scales here are therefore normalised and labelled as such by default.
 
 3. **Near field.** Inside roughly one wavelength the far-field expression is
@@ -54,8 +54,8 @@ __all__ = ["dipole_field_at", "wavefront_series", "pulse_figure",
 #: Burnt into every artefact this module writes.
 EMP_VIZ_NOTICE = (
     "EM far field reconstructed from the dipole model, not simulated on a "
-    "grid. Amplitude carries the 184x bracket in docs/physics/validation.md; "
-    "shape and spectrum are better constrained than height."
+    "grid. Amplitude is uncertain by orders of magnitude, see "
+    "docs/physics/validation.md, and depends on the receiver bandwidth."
 )
 
 
@@ -98,14 +98,14 @@ def wavefront_series(scenario, directory: str, n_frames: int = 48,
     ----------
     r_max : float or None
         Half-width of the box, metres. Defaults to four wavelengths at the
-        spectral peak, which is enough to see the shell leave and not so
+        dominant received frequency, which is enough to see the shell leave and not so
         much that it is one pixel thick.
     r_min : float or None
         Inside this radius nothing is written -- the far-field form does not
         hold there. Defaults to one wavelength.
     normalise : bool
         Write ``E_normalised`` in [-1, 1] alongside ``E_V_per_m``. On by
-        default because the absolute height carries a 184x uncertainty and
+        default because the absolute height is uncertain by orders of magnitude and
         a colour bar in volts invites more confidence than the number
         supports.
     """
@@ -151,7 +151,7 @@ def wavefront_series(scenario, directory: str, n_frames: int = 48,
     comment = (
         f"{EMP_VIZ_NOTICE}\n"
         f"Dipole far field, axis = impact normal (+z). "
-        f"Spectral peak {f_peak/1e6:.0f} MHz, lambda {lam*100:.1f} cm. "
+        f"Dominant received frequency {f_peak/1e6:.0f} MHz, lambda {lam*100:.1f} cm. "
         f"Box +/-{r_max*100:.1f} cm; nothing written inside r_min = "
         f"{r_min*100:.1f} cm because the far-field form does not hold there. "
         f"Sensor: r = {emp.r_sensor:.3g} m, theta = {emp.theta_deg:.0f} deg, "
@@ -162,10 +162,10 @@ def wavefront_series(scenario, directory: str, n_frames: int = 48,
 
     if verbose:
         print(f"wrote {len(files)} .vti + {name}.pvd to {directory}")
-        print(f"  spectral peak {f_peak/1e6:.0f} MHz, lambda {lam*100:.1f} cm")
+        print(f"  dominant received frequency {f_peak/1e6:.0f} MHz, lambda {lam*100:.1f} cm")
         print(f"  box +/-{r_max*100:.1f} cm, blanked inside {r_min*100:.1f} cm")
         print(f"  peak |E| in box {peak:.3e} V/m")
-        print("  NOTE: amplitude carries the 184x bracket "
+        print("  NOTE: amplitude is uncertain by orders of magnitude "
               "(docs/physics/validation.md)")
     return {"pvd": pvd, "files": files, "times": times.tolist(),
             "r_max": r_max, "r_min": r_min, "lambda": lam,
@@ -173,9 +173,9 @@ def wavefront_series(scenario, directory: str, n_frames: int = 48,
 
 
 def _spectral_peak(emp) -> float:
-    """Frequency of the spectral maximum, Hz (0 if it cannot be found)."""
-    mag = np.abs(np.asarray(emp.E_spec))
-    f = np.asarray(emp.f, float)
+    """Dominant frequency of the pulse as received, Hz (0 if none)."""
+    mag = np.abs(np.asarray(emp.band_E_spec))
+    f = np.asarray(emp.band_f, float)
     ok = f > 0
     if not np.any(ok) or not np.any(mag[ok]):
         return 0.0
@@ -209,20 +209,21 @@ def pulse_figure(scenario, path: str, dpi: int = 150) -> str | None:
     # The pulse is short compared with the series; show where it lives.
     i_pk = int(np.argmax(np.abs(emp.E_t)))
     span = max(t_ns[-1] * 0.02, 5.0)
-    ax1.set_xlim(max(0, t_ns[i_pk] - span), t_ns[i_pk] + span)
+    ax1.set_xlim(max(t_ns[0], t_ns[i_pk] - 0.2 * span),
+                 t_ns[i_pk] + span)
     ax1.grid(alpha=0.3)
 
-    mag = np.abs(np.asarray(emp.E_spec))
-    f_mhz = np.asarray(emp.f) / 1e6
+    mag = np.abs(np.asarray(emp.band_E_spec))
+    f_mhz = np.asarray(emp.band_f) / 1e6
     ok = f_mhz > 0
     ax2.loglog(f_mhz[ok], mag[ok], lw=1.0)
     if f_peak > 0:
         ax2.axvline(f_peak / 1e6, color="tab:red", ls="--", lw=1.0,
-                    label=f"peak {f_peak/1e6:.0f} MHz")
+                    label=f"in-band maximum {f_peak/1e6:.0f} MHz")
         ax2.legend(fontsize=8)
     ax2.set_xlabel("frequency [MHz]")
     ax2.set_ylabel("|E(f)| [V/m/Hz]")
-    ax2.set_title("Spectrum")
+    ax2.set_title(f"Spectrum, {emp.bandwidth/1e9:.3g} GHz receiver")
     ax2.grid(alpha=0.3, which="both")
 
     fig.suptitle(
@@ -230,8 +231,8 @@ def pulse_figure(scenario, path: str, dpi: int = 150) -> str | None:
         f"radiated energy = {emp.energy_radiated:.3e} J",
         fontsize=10)
     fig.text(0.5, 0.005,
-             "Amplitude carries the 184x bracket in docs/physics/validation.md; "
-             "pulse shape and spectrum are better constrained.",
+             "Amplitude is uncertain by orders of magnitude; see "
+             "docs/physics/validation.md.",
              ha="center", fontsize=7, color="0.35")
     fig.tight_layout(rect=[0, 0.02, 1, 0.97])
     os.makedirs(os.path.dirname(os.path.abspath(path)) or ".", exist_ok=True)

@@ -985,7 +985,7 @@ DEFAULT_FIELDS = ("density", "plasma_density", "log10_plasma_density",
 #: default domain is therefore a picture of the plume and nothing else, which
 #: is exactly why it looks like a featureless ball.
 #:
-#: The numbers, for the reference case (Fe, 1 pg, 50 km/s -> Al, 128^3):
+#: The numbers, for the reference case (Fe, 1 ng, 50 km/s -> Al, 128^3):
 #:
 #: ===========  ==============  =============  ==============
 #: scene        cell size       crater         shock resolved

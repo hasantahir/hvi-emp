@@ -21,8 +21,8 @@ top of the script.
 |---|---|
 | `validation` | every comparison against published data, model/reference ratio and tolerance, with DOIs in the CSV (`hvi_emp/references.py`) |
 | `charge_yield_vs_velocity` | Q at formation and after freeze-out, plume state, 916 MHz field, 10-72 km/s |
-| `closure_bracket` | 315 / 916 MHz peak field for the `debye`, `calibrated` and `fletcher` closures, free space and ground plane, against Close et al. (2013) |
-| `pulse_spectrum` | reference-case E(t) and spectrum, measured bands marked, the grid-limited region above 200 MHz shaded |
+| `closure_bracket` | 916 MHz field range between the `debye` and `fletcher` closures, 1T and 2T, for Fe on W at 1, 10 and 100 fg, against Close et al. (2013) |
+| `pulse_spectrum` | reference-case E(t) and spectrum, measured bands marked, the region above the receiver bandwidth shaded |
 | `sensitivity` | decades of Q and E(916 MHz) spanned by each semi-free parameter |
 
 ## For a submission

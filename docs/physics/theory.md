@@ -114,15 +114,15 @@ Because electrons outrun heavier ions during collisionless expansion, a transien
 
 $$\delta = \xi \lambda_D$$
 
-Three named closures span the physical bracket (`emp.py`):
+The closures (`emp.py`):
 
 | Closure | Effective $\xi$ | Physical Basis |
 | :--- | :---: | :--- |
 | `"debye"` | $\xi = 1$ (default) | Conservative lower bound: single-Debye-length ambipolar sheath |
-| `"calibrated"` | $\xi = 30$ (free space) | Empirically anchored to Close et al. (2013) 1.9 mV/m at 916 MHz, 0.3 m |
+| `"calibrated"` | $\xi = 30$ | Fixed value; its calibration is withdrawn because it was fitted at the wrong projectile mass |
 | `"fletcher"` | $\xi \sim \sqrt{m_i/m_e}$ (capped at plume scale) | Aggressive upper bound: Fletcher & Close (2017) thermal-drift scaling |
 
-This spans **~191×** (184× at the 916 MHz reference) in peak electric field—the dominant parametric uncertainty in the reduced chain (see [Validation & Uncertainty](validation.md#3-stage-3-emp-closure-uncertainty)).
+The two bounds differ by $v_{\rm bulk}/c_s$, typically two to three decades. This and the late electron temperature are the dominant uncertainties in the reduced chain (see [Validation & Uncertainty](validation.md#3-stage-3-emp-closure-uncertainty)).
 
 ### 4.2 Exact Near/Induction/Far-Field Dipole Spectrum
 
@@ -173,7 +173,7 @@ The following nine limitations are deliberately documented rather than hidden be
 
 1. **High-velocity EOS extrapolation (linear mode):** Linear $U_s$–$u_p$ over-compresses above ~30 km/s; mitigated by `eos_model="tillotson"` or `TabularEOS`.
 2. **Pressure ionisation during compression:** Release-state Saha omits dense-state LMD pressure ionisation during compression (causes the W → Al threshold offset vs ALEGRA; testable via M2C).
-3. **No self-consistent kinetic charge separation in Stage 3:** Reduced Stage 3 parameterises $\delta = \xi\lambda_D$ (~191× bracket); resolved by PIConGPU / WarpX.
+3. **No self-consistent kinetic charge separation in Stage 3:** Reduced Stage 3 parameterises $\delta = \xi\lambda_D$ (two to three decades between closures); to be resolved by PIConGPU / WarpX.
 4. **Uncoupled MHD and cratering:** Reduced Stage 2 decouples the Raizer cavity from crater formation (and Idefix/OpenMHD initialise post-crater plumes); valid while crater $\beta \gg 1$.
 5. **Axisymmetric oblique approximation:** Reduced Stage 1 projects $v_n = v_0\cos\theta$, omitting downrange ejecta asymmetry; resolved by 3D M2C.
 6. **Optically thin radiation:** Valid for $\mu\text{m}$ micrometeoroids; fails for mm-scale impactors where radiative transfer traps photons.

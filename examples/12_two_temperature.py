@@ -51,7 +51,7 @@ def main() -> int:
 
     Fe, Al = get_material("Fe"), get_material("Al")
     imp = simulate_impact(Projectile(Fe, 1e-12, 50e3), Al, warn=False)
-    print(f"Fe -> Al, 1 pg at 50 km/s\n"
+    print(f"Fe -> Al, 1 ng at 50 km/s\n"
           f"  plume: {imp.m_vapour:.3e} kg of vapour at {imp.plasma.T*8.617e-5:.3f} eV, "
           f"Zbar = {imp.plasma.Zbar:.3f}\n")
 

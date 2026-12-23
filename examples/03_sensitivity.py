@@ -78,7 +78,7 @@ for ax, (pname, (values, rows)) in zip(axes, results.items()):
     ax.grid(alpha=.3, which="both")
     ax.legend(fontsize=7)
 fig.suptitle("Sensitivity of the observables to the free parameters "
-             "(Fe 1 pg -> Al at 50 km/s)")
+             "(Fe 1 ng -> Al at 50 km/s)")
 fig.tight_layout()
 fig.savefig(figures_dir() / "03_sensitivity.png", dpi=140)
 if plt:

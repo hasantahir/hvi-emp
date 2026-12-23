@@ -37,7 +37,7 @@ Why bridges and not a pure-MD/PIC rewrite
 The scales make a single first-principles code impossible.  Fraile et al.
 (Nucl. Fusion 62, 026034, 2022) simulate the largest MD impacts in this
 literature -- 40 million atoms -- and that is a projectile of radius ~13 nm
-for 100 ps.  A 1 pg micrometeoroid is ~1e13 atoms and the EMP forms over
+for 100 ps.  A 1 ng micrometeoroid is ~1e13 atoms and the EMP forms over
 microseconds; a full-scale MD or kinetic treatment is ~1e6 times beyond
 reach.  The viable use of these codes, and what this subpackage implements,
 is: LAMMPS resolves what the shock-and-release closures approximate

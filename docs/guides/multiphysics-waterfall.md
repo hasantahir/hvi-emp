@@ -37,7 +37,7 @@ Idefix and OpenMHD normalise from the exact same Stage-2 state (verified to mach
 `scripts/run_full_chain.py` manages a unified run directory (`full_chain/` by default) containing decks, outputs, a state manifest (`manifest.json`), and a composite ParaView movie script:
 
 ```bash
-# 1. Inspect status and generate all decks for the default Fe -> Al (1 pg, 50 km/s) case
+# 1. Inspect status and generate all decks for the default Fe -> Al (1 ng, 50 km/s) case
 python scripts/run_full_chain.py --out full_chain --md-scale paper
 
 # 2. Run the reduced model and post-process completed MD output
@@ -311,7 +311,7 @@ python scripts/fix_picongpu_params.py picongpu_run --dry-run
 
 For coupled hydrocode-to-PIC runs, `scripts/warpx_from_handoff.py` generates a WarpX 25.03-compatible 2D-RZ **Theta-Implicit EM** script using `NewtonNonlinearSolver` + `GMRESLinearSolver` (converging unconditionally for $\omega_{pe}\Delta t > 1$), `absorbing_silver_mueller` + `pec` target boundaries, AMReX `blocking_factor=8`-aligned cell counts, and `--t-max-transits` to bound runtime to the radiating RF window.
 
-Comparing the PIC probe trace against `sc.emp` (`debye` vs `calibrated` vs `fletcher` closure via `compare_with_reduced_emp`) and the Close et al. (2013) 1.9 mV/m measurement directly closes the framework's dominant Stage-3 uncertainty.
+Comparing the PIC probe trace against `sc.emp` (`debye` vs `fletcher` closure via `compare_with_reduced_emp`) and the Close et al. (2013) 1.9 mV/m measurement directly closes the framework's dominant Stage-3 uncertainty.
 
 ---
 

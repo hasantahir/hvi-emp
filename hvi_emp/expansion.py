@@ -321,8 +321,13 @@ def simulate_expansion(impact: ImpactResult,
 
     y0 = [R0, Rz0, 0.0, 0.0, u0, 0.0]
     t_eval = np.geomspace(t_end * 1e-7, t_end, n_out)
+    # u is ~1e-18 J at the start and falls by many decades, far below any
+    # absolute tolerance suited to metres and m/s. Give it its own, so rtol
+    # controls it; with a shared atol its error was not controlled at all.
+    atol_vec = np.full(6, atol)
+    atol_vec[4] = 1e-34
     sol = solve_ivp(rhs, (0.0, t_end), y0, t_eval=t_eval, method="LSODA",
-                    rtol=rtol, atol=atol, max_step=t_end / 100)
+                    rtol=rtol, atol=atol_vec, max_step=t_end / 100)
     if not sol.success:
         raise RuntimeError(f"Expansion integration failed: {sol.message}")
 
@@ -333,7 +338,7 @@ def simulate_expansion(impact: ImpactResult,
     nh_pk = n_peak(Rr, Rz)
 
     T = np.array([table.temperature(n, uu) for n, uu in zip(nh_pk, u)])
-    T = np.maximum(T, 1.0)
+    T = np.maximum(T, 1e-12)               # guards log/division only
     T_eV = T * K_B / EV
     Zbar_eq = np.array([table.Zbar(n, TT) for n, TT in zip(nh_pk, T)])
 
