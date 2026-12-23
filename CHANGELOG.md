@@ -15,6 +15,12 @@ diffs, which no longer exist. From b14 onwards, use `git log`.
 
 ## Unreleased
 
+### WarpX plume-scaling runs
+
+- `hvi_emp/solvers/warpx_scaling.py` and `scripts/warpx_scaling.py` write RZ
+  electrostatic WarpX runs in which charge separation and electron cooling
+  emerge, and read back ξ, the cooling law and the field at 0.30 m.
+
 ### CUDA SPH, Thin-Plate / Whipple Perforation, Half-Space MHD & Campaign Automation
 
 - **CUDA SPH Stage 1 (`sph` branch — `miluphcuda`):** Added

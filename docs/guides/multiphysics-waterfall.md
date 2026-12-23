@@ -311,6 +311,19 @@ python scripts/fix_picongpu_params.py picongpu_run --dry-run
 
 For coupled hydrocode-to-PIC runs, `scripts/warpx_from_handoff.py` generates a WarpX 25.03-compatible 2D-RZ **Theta-Implicit EM** script using `NewtonNonlinearSolver` + `GMRESLinearSolver` (converging unconditionally for $\omega_{pe}\Delta t > 1$), `absorbing_silver_mueller` + `pec` target boundaries, AMReX `blocking_factor=8`-aligned cell counts, and `--t-max-transits` to bound runtime to the radiating RF window.
 
+**Plume-scaling runs (`scripts/warpx_scaling.py`):** RZ electrostatic runs that measure the charge separation $\xi$ and the electron cooling the reduced model has to assume. A half-Gaussian plume with $N = R/\lambda_D$ of 30–240 expands through the 916 MHz resonance on a conducting, optionally biased target. Electrons start on top of ions with no imposed drift.
+
+```bash
+python scripts/warpx_scaling.py list                          # sets A-D and F, with estimated GPU hours
+python scripts/warpx_scaling.py write A B --out runs/warpx    # benchmark and convergence first
+(cd runs/warpx/A_sphere_N30 && python run.py)
+python scripts/warpx_scaling.py benchmark runs/warpx/A_*      # against the exact expansion solution
+python scripts/warpx_scaling.py analyse runs/warpx/C_* --csv scan.csv
+python scripts/warpx_scaling.py shots shots.csv               # set E, from a table of real shots
+```
+
+The runs contain no radiation, three-body recombination or ionisation; the field at 0.30 m is computed from the simulated dipole. WarpX needs RZ support and double precision. Checked on a CPU build of WarpX 26.12; not yet run on a GPU.
+
 Comparing the PIC probe trace against `sc.emp` (`debye` vs `calibrated` vs `fletcher` closure via `compare_with_reduced_emp`) and the Close et al. (2013) 1.9 mV/m measurement directly closes the framework's dominant Stage-3 uncertainty.
 
 ---
