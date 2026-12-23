@@ -116,3 +116,42 @@ def test_miluphcuda_postprocess_infers_plasma_and_writes_vtp(tmp_path):
     assert out["Zbar_mean"] > 0.0
     assert out["total_charge_C"] > 0.0
     assert vtp.is_file() and vtp.stat().st_size > 100
+
+
+def test_miluphcuda_postprocess_conserves_energy():
+    """E_sub + u(n, T) must give back e_int.
+
+    Regression: a two-pass estimate ignored ionisation energy and credited
+    half the sublimation energy to the gas, so Al at 15 MJ/kg and 10 kg/m3
+    came out at 1.66 eV and Zbar 0.46 instead of 0.52 eV and 0.005.
+    """
+    from hvi_emp.constants import EV, K_B
+    from hvi_emp.ionization import get_table
+    from hvi_emp.materials import get_material
+    al = get_material("Al")
+    table = get_table(al)
+    rho = np.array([10.0, 1.0, 100.0, 0.01, 10.0])
+    e_int = np.array([1.5e7, 6.0e7, 3.0e8, 5.0e7, 1.0e8])
+    pos = np.column_stack([np.zeros(5), np.ones(5)])
+    out = postprocess_sph_frame(pos, np.zeros((5, 2)), np.ones(5), rho, e_int)
+    T_K = out["T_eV"] * EV / K_B
+    back = [al.E_sublimation + table.u(r / al.m_atom, T) / al.m_atom
+            for r, T in zip(rho, T_K)]
+    assert np.allclose(back, e_int, rtol=1e-6)
+    # vectorised inversion agrees with the scalar one
+    ref = [table.temperature(r / al.m_atom, (e - al.E_sublimation) * al.m_atom)
+           for r, e in zip(rho, e_int)]
+    assert np.allclose(T_K, ref, rtol=1e-9)
+
+
+def test_miluphcuda_temperature_is_monotone_in_energy():
+    from hvi_emp.constants import EV, K_B
+    from hvi_emp.materials import get_material
+    al = get_material("Al")
+    e_int = np.linspace(1e4, 1e8, 400)
+    n = len(e_int)
+    out = postprocess_sph_frame(np.ones((n, 2)), np.zeros((n, 2)), np.ones(n),
+                                np.full(n, 10.0), e_int)
+    assert np.all(np.diff(out["T_eV"]) >= -1e-12)
+    cold = e_int <= al.E_sublimation
+    assert out["T_eV"][cold].max() <= al.T_vap * K_B / EV * (1 + 1e-12)
