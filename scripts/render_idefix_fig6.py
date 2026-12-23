@@ -27,7 +27,7 @@ import numpy as np
 _REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_REPO))
 
-from hvi_emp.constants import EV, K_B, M_ELECTRON
+from hvi_emp.constants import EV, K_B
 from hvi_emp.ionization import get_table
 from hvi_emp.materials import get_material
 from hvi_emp.solvers.idefix_stage2 import fletcher_idefix_config, read_idefix_vtk
@@ -41,8 +41,6 @@ def magnetic_flux_function(Bx: np.ndarray, By: np.ndarray,
     field lines. Shape of Bx, By is (nx, ny).
     """
     nx, ny = Bx.shape
-    dx = np.gradient(x)
-    dy = np.gradient(y)
     psi = np.zeros((nx, ny), dtype=np.float64)
     # Integrate along bottom boundary y = 0: dPsi/dx = -By
     psi[1:, 0] = -np.cumsum(0.5 * (By[:-1, 0] + By[1:, 0]) * np.diff(x))
