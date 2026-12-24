@@ -123,6 +123,7 @@ run_scenario(
 | `hvi_emp.solvers.picongpu_stage3` | `PIConGPUConfig.from_expansion(exp, ..., probes_only=True)`, `write_input_set(cfg, out_dir, ...)`, `load_probe_timeseries(dir)`, `compare_with_reduced_emp(ts, emp)` |
 | `hvi_emp.solvers.warpx_stage3` | `WarpXEMPConfig.from_expansion(exp, at_frequency=...)`, `write_picmi_script(cfg, path)`, `write_warpx_inputs(cfg, path)`, `load_warpx_probe(dir, x, z)`, `compare_with_reduced_model(probe, emp)` |
 | `hvi_emp.solvers.warpx_handoff` | `WarpXHandoffConfig`, `write_warpx_from_handoff(handoff, out_dir, cfg)` (2D-RZ Theta-Implicit Newton–GMRES + Silver–Mueller BCs) |
+| `hvi_emp.solvers.warpx_scaling` | `ScalingCase`, `run_set(letter)`, `case_from_expansion(name, exp, target_field)`, `write_case(case, out_dir)`, `load_run(dir)`, `analyse(run)` (kinetic $\xi$ and electron cooling) |
 
 ### Operational CLI Scripts (`scripts/`)
 
