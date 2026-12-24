@@ -12,7 +12,8 @@ docstring of hvi_emp/solvers/warpx_scaling.py explains what is simulated.
 
 ``shots.csv`` (set E) needs the columns speed_km_s, mass_fg, target and bias_V.
 The field at the target is taken as -bias_V / gap; the gap to the nearest
-grounded surface is an assumption unless the chamber geometry is known.
+grounded surface defaults to 65 mm, the closest grounded surface with a stated
+distance in Close et al. (2013). The real gap is not published: scan it.
 """
 
 from __future__ import annotations
@@ -49,7 +50,8 @@ def _table(cases) -> None:
           f"real figure\n")
 
 
-MATERIALS = {"tungsten": "W", "aluminium": "Al", "iron": "Fe"}
+MATERIALS = {"tungsten": "W", "bare tungsten": "W", "aluminium": "Al",
+             "iron": "Fe"}
 
 
 def _shot(job) -> object:
@@ -59,6 +61,8 @@ def _shot(job) -> object:
     name = f"E{i:02d}_{v:g}kms_{m:g}fg"
     sc = run_scenario("Fe", MATERIALS.get(r["target"], r["target"]),
                       mass=m * 1e-18, velocity=v * 1e3, expansion_model="2T")
+    if sc.expansion is None:
+        return f"skipped {name}: the impact model gives no plasma"
     try:
         return case_from_expansion(name, sc.expansion,
                                    -float(r["bias_V"]) / gap, f_Hz)
@@ -103,10 +107,11 @@ def main(argv=None) -> int:
     w.add_argument("sets", nargs="+", choices=sorted(RUN_SETS))
     s = sub.add_parser("shots", help="write set E from a table of real shots")
     s.add_argument("csv")
-    s.add_argument("--gap", type=float, default=0.05,
-                   help="target to nearest ground [m] (assumed: 0.05)")
-    s.add_argument("--frequency", type=float, default=916e6,
-                   help="receiver frequency [Hz], e.g. 315e6")
+    s.add_argument("--gap", type=float, default=0.065,
+                   help="target to nearest ground [m] (default 0.065)")
+    s.add_argument("--frequency", type=float, default=315e6,
+                   help="receiver frequency [Hz] (default 315e6, where Close "
+                        "et al. saw the stronger signals)")
     for q in (w, s):
         q.add_argument("--out", default="runs/warpx")
     a = sub.add_parser("analyse", help="xi, cooling and field of runs")

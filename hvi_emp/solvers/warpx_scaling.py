@@ -361,14 +361,23 @@ def _convergence() -> list[ScalingCase]:
             replace(b, name="B_seed3", seed=3)]
 
 
+def _capped(c: ScalingCase) -> ScalingCase:
+    """Never more macroparticles than real electrons."""
+    return replace(c, n_particles=int(min(c.n_particles,
+                                          plan(c)["n_real_electrons"])))
+
+
 def _scan() -> list[ScalingCase]:
-    return [ScalingCase(f"C_N{N}_U{U:g}_b{b:g}", N=N, U=U, bias=b)
-            for N in (30, 60, 120, 240) for U in (0.03, 0.05)
-            for b in (0.0, 1.0, 6.0)]
+    # The Close et al. (2013) bare-tungsten shots start at N of about 10 to 60;
+    # -1000 V over 65 mm is a bias of about 4 at 916 MHz and 14 at 315 MHz.
+    # N = 160 lengthens the lever arm of the fit.
+    return [_capped(ScalingCase(f"C_N{N}_U{U:g}_b{b:g}", N=N, U=U, bias=b))
+            for N in (10, 20, 40, 80, 160) for U in (0.03, 0.05)
+            for b in (0.0, 3.0, 15.0)]
 
 
 def _controls() -> list[ScalingCase]:
-    b = ScalingCase("D_base", N=120, U=0.05)
+    b = ScalingCase("D_base", N=60, U=0.05)
 
     def earlier(ratio):
         # The same plume met earlier: R ~ n^(-1/3), T ~ n^T_EXPONENT.
@@ -377,13 +386,14 @@ def _controls() -> list[ScalingCase]:
         N = b.N * g ** (0.5 - 1.0 / 3.0 - 0.5 * T_EXPONENT)
         return replace(b, name=f"D_start_{ratio:g}x", start_ratio=ratio,
                        T_eV=T, N=N, U=b.U * (b.T_eV / T) ** 0.5)
-    return [replace(b, name="D_open", geometry="open"),
+    return [_capped(c) for c in (
+            replace(b, name="D_open", geometry="open"),
             replace(b, name="D_no_collisions", collisions=False),
             earlier(30.0), earlier(100.0),
             replace(b, name="D_smooth_start", smooth_start=True),
-            replace(b, name="D_holdout1", N=45, U=0.045, bias=0.0),
-            replace(b, name="D_holdout2", N=90, U=0.035, bias=3.0),
-            replace(b, name="D_holdout3", N=180, U=0.04, bias=0.5)]
+            replace(b, name="D_holdout1", N=15, U=0.045, bias=0.0),
+            replace(b, name="D_holdout2", N=30, U=0.035, bias=7.0),
+            replace(b, name="D_holdout3", N=110, U=0.04, bias=0.5))]
 
 
 def _electromagnetic() -> list[ScalingCase]:

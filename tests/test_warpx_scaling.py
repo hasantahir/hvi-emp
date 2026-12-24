@@ -98,7 +98,7 @@ def test_case_from_a_stage2_plume():
 
 def test_run_sets_are_the_planned_ones():
     n = {s: len(run_set(s)) for s in RUN_SETS}
-    assert n == {"A": 3, "B": 8, "C": 24, "D": 8, "F": 2}
+    assert n == {"A": 3, "B": 8, "C": 30, "D": 8, "F": 2}
     names = [c.name for s in RUN_SETS for c in run_set(s)]
     assert len(set(names)) == len(names)
     for s in RUN_SETS:
@@ -192,6 +192,11 @@ def test_exact_expansion_conserves_phase_space_volume():
     assert debye_length(1e16, 0.01) < 1e-4
 
 
+def test_scan_never_exceeds_the_real_electron_count():
+    for c in run_set("C") + run_set("D"):
+        assert c.n_particles <= plan(c)["n_real_electrons"]
+
+
 def test_power_law_fit():
     rows = [{"bias": 0.0, "N": N, "U": U, "xi_rf": 0.4 * N**0.5 * U**-1.0}
             for N in (30, 60, 120) for U in (0.03, 0.05)]
@@ -224,9 +229,10 @@ def test_shots_table_becomes_run_directories(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, spec.name, cli)    # for pickling _shot
     spec.loader.exec_module(cli)
     t = tmp_path / "shots.csv"
-    t.write_text("speed_km_s,mass_fg,target,bias_V\n35.3,3.9,tungsten,-1000\n")
+    t.write_text("speed_km_s,mass_fg,target,bias_V\n35.3,3.9,bare tungsten,-1000\n"
+                 "6.4,148,bare tungsten,-1000\n")     # too slow to ionise
     assert cli.main(["shots", str(t), "--out", str(tmp_path / "r")]) == 0
     d, = (tmp_path / "r").iterdir()
     doc = json.loads((d / "case.json").read_text())
-    assert doc["plan"]["E0"] == pytest.approx(1000 / 0.05)
+    assert doc["plan"]["E0"] == pytest.approx(1000 / 0.065)
     assert doc["plan"]["target_V"] < 0
