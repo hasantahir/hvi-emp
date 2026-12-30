@@ -66,6 +66,8 @@ def main(argv=None) -> int:
     ap.add_argument("--band", type=float, nargs="+", default=[315e6, 916e6],
                     help="band frequencies [Hz]")
     ap.add_argument("--ppc", type=int, default=8)
+    ap.add_argument("--cells-per-rms", type=float, default=48.0,
+                    help="grid cells per plume rms (default: 48.0; 96.0 halves dx)")
     ap.add_argument("--budget", type=float, default=2.0e11,
                     help="cell-steps an explicit run may cost")
     ap.add_argument("--t-max-transits", type=float, default=5.0,
@@ -88,7 +90,8 @@ def main(argv=None) -> int:
         os.path.dirname(os.path.abspath(stem)), "..", "warpx"))
     cfg = WarpXHandoffConfig(ion_mass_amu=A, advance=args.advance,
                              scheme=args.scheme, band_hz=tuple(args.band),
-                             ppc=args.ppc, cell_step_budget=args.budget,
+                             ppc=args.ppc, cells_per_rms=args.cells_per_rms,
+                             cell_step_budget=args.budget,
                              t_max_transits=args.t_max_transits)
 
     s = h.summary
