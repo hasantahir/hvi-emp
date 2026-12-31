@@ -79,6 +79,8 @@ _FIELD_STYLE = {
                              "title": "log10 rho_p [kg/m3]", "log": False},
     "log10_electron_density": {"preset": "Inferno (matplotlib)",
                                "title": "log10 n_e [m-3]", "log": False},
+    "log10_cB_theta": {"preset": "Black-Body Radiation",
+                       "title": "log10 |cB_theta| [V/m]", "log": False},
     "electron_density": {"preset": "Inferno (matplotlib)",
                          "title": "n_e [m-3]", "log": True, "range_lo": 1e12},
     "fragment_id": {"preset": "Turbo", "title": "fragment", "log": False,
@@ -288,6 +290,7 @@ view.OrientationAxesVisibility = 0
 # Readers, one per chapter, all hidden to start with
 # ---------------------------------------------------------------------------
 readers = []
+reader_luts = []
 for c in CHAPTERS:
     r = PVDReader(registrationName=c["name"], FileName=c["pvd"])
     r.UpdatePipeline()
@@ -345,7 +348,7 @@ for c in CHAPTERS:
     preset = style.get("preset", "Inferno (matplotlib)")
     if not _try("colour preset", lambda l=lut, pr=preset: l.ApplyPreset(pr, True)):
         _try("fallback preset",
-             lambda l=lut: l.ApplyPreset("Inferno (matplotlib)", True))
+             lambda l=lut: l.ApplyPreset("Black-Body Radiation", True))
     if kind not in ("vtkImageData", "vtkUniformGrid", "vtkRectilinearGrid"):
         _lo0, _hi0 = float(lut.RGBPoints[0]), float(lut.RGBPoints[-4])
         _lo = float(style.get("range_lo", _lo0))
@@ -418,9 +421,9 @@ for c in CHAPTERS:
         print("  %-10s opacity ESTIMATED (frames unreadable at write time)"
               % c["name"])
 
-    def _style_bar(l=lut, s=style, f_=field):
+    def _style_bar(l=lut, s=style, f_=field, req=c["colour_by"]):
         bar = GetScalarBar(l, view)
-        bar.Title = s.get("title", f_)
+        bar.Title = s.get("title", f_) if f_ == req else f_
         bar.ComponentTitle = ""
         bar.TitleColor = [1.0, 1.0, 1.0]
         bar.LabelColor = [1.0, 1.0, 1.0]
@@ -433,6 +436,7 @@ for c in CHAPTERS:
     print("  %-10s %-18s bounds diag %.3e m" % (c["name"], kind, diag))
     Hide(r, view)
     readers.append((c, r, d, diag))
+    reader_luts.append((field, lut))
 
 # ---------------------------------------------------------------------------
 # The banner. Burnt into every frame, because without it this animation
@@ -463,9 +467,21 @@ card.Text = ""
 
 
 def show_only(idx):
-    """Only chapter `idx` is visible (along with its scalar bar)."""
+    """Only chapter `idx` is visible (along with its scalar bar & opacity plan)."""
     for j, (c, r, d, _diag) in enumerate(readers):
         if j == idx:
+            plan = c.get("plan")
+            _field, _lut = reader_luts[j]
+            if plan and _field == plan.get("field"):
+                pwf = GetOpacityTransferFunction(_field)
+                _try("colour range",
+                     lambda l=_lut, p_=plan: l.RescaleTransferFunction(
+                         p_["lo"], p_["hi"]))
+                _try("opacity range",
+                     lambda pw=pwf, p_=plan: pw.RescaleTransferFunction(
+                         p_["lo"], p_["hi"]))
+                _try("opacity ramp",
+                     lambda pw=pwf, p_=plan: setattr(pw, "Points", p_["points"]))
             Show(r, view)
             _try("show bar", lambda dd=d: dd.SetScalarBarVisibility(view, 1))
         else:
