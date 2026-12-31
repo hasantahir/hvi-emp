@@ -10,13 +10,14 @@ This writes `paper/output/`:
 | path | contents |
 |---|---|
 | `data/*.csv` | the numbers behind every figure, so a value can be checked without running anything |
-| `figures/*.{svg,pdf,eps,png}` | publication-grade figures in vector SVG, PDF, EPS (opaque RGB tinting for zero PostScript transparency artifacts) and 300-DPI PNG (`--no-plots` skips them; `--formats` selects a subset) |
+| `figures/*.{svg,pdf,eps,png}` | IEEE Author Center & TikZ/PGFPlots-grade figures in vector SVG, PDF, EPS (opaque RGB tinting for zero PostScript transparency artifacts) and 600-DPI line-art PNG (`--no-plots` skips them; `--formats` selects a subset) |
 | `manifest.json` | git commit and dirty flag, Python and package versions, parameters, runtime, and the SHA-256 of every file |
 
 `python paper/make_figures.py --list` shows what it makes; `--only NAME ...`
-picks a subset. Journal styling (IEEE Transactions single/double column widths,
-STIX math fonts, Okabe–Ito/Paul Tol colorblind-safe palette) is set in `STYLE`
-and `PAL` at the top of the script.
+picks a subset. Journal styling (IEEE Transactions exact `3.5 in` single-column
+and `7.16 in` double-column widths, STIX serif typography `>= 7.5 pt`, stroke
+weights `>= 0.5 pt`, no redundant embedded titles, grayscale-safe redundant line
+styles and markers) is set in `STYLE` and `PAL` at the top of the script.
 
 | name | what it shows |
 |---|---|
