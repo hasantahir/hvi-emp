@@ -7,8 +7,9 @@ Close, Phys. Plasmas 24, 053102 (2017) tested with a DG-PIC code, the
 following chain:
 
 1.  The expanding plume crosses from collisional to collisionless
-    (`expansion` Stage 2).  Because nu_ei ~ n_e but omega_pe ~ n_e^(1/2), this
-    crossing is unavoidable.
+    (`expansion` Stage 2), when nu_ei falls below the expansion rate.  This
+    is not guaranteed: nu_ei ~ n_e T_e^(-3/2), so it depends on how fast the
+    electrons cool, and is constant for adiabatic T_e ~ n^(2/3).
 2.  Electrons at the plume edge, no longer collisionally locked to the ions,
     stream ahead over roughly a Debye length.
 3.  The resulting ambipolar field is a restoring force: the displaced electron
@@ -67,6 +68,7 @@ Jackson, *Classical Electrodynamics*, 3rd ed., Ch. 9 (dipole radiation).
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -96,64 +98,49 @@ class ChargeSeparation:
     E_ambipolar: float   # V/m
 
 
-#: Charge separation in Debye lengths, CALIBRATED against one measurement.
+#: Fixed charge separation, in Debye lengths, of ``closure="calibrated"``.
 #:
-#: What this number is
-#: -------------------
-#: The EMP amplitude is uncertain by a factor of ~184 in this framework, and
-#: the entire factor is one quantity: the electron-ion separation `delta`.
-#: The two first-principles closures are the *same* physics with different
-#: choices of the velocity that sets it --
+#: **The calibration claim behind this number is withdrawn.** It was fitted so
+#: that a 1e-12 kg (1 ng) Fe -> Al impact gave Close et al.'s (2013) 1.9 mV/m
+#: at 916 MHz and 0.30 m. Those shots were 1-100 fg, four to six orders of
+#: magnitude lighter, and the fit also relied on an electron temperature that
+#: was the 100 K edge of the ionisation table. The closure remains so that old
+#: scripts run and as an intermediate illustrative value; it warns when used.
 #:
+#: Why one amplitude cannot fix xi
+#: -------------------------------
+#: With Q = e n_e A lambda_D and delta = xi lambda_D the dipole moment is
+#:
+#:     p = Q delta = eps0 A xi (k T_e / e)
+#:
+#: and the density cancels. An amplitude at known plume size constrains only
+#: the product xi * T_e. Any error in the late-time electron temperature is
+#: absorbed one-for-one by xi, so xi needs a kinetic simulation or a separate
+#: temperature measurement.
+#:
+#: How the two first-principles closures are related
+#: --------------------------------------------------
 #:     debye     delta = xi * lambda_D              (= xi * v_te / omega_pe)
 #:     fletcher  delta = xi * sqrt(m_i/m_e) * v_bulk / omega_pe
 #:
-#: and they coincide exactly when the ion velocity is taken to be the ion
-#: sound speed, because sqrt(m_i/m_e) c_s = v_te. Fletcher & Close apply the
-#: mass-ratio factor to the *bulk expansion* speed instead, which at 50 km/s
-#: is 15x the sound speed. That single choice is the whole bracket.
-#:
-#: Measured against Close et al. (2013), 916 MHz at 0.30 m (after fixing
-#: Stage 1 -> Stage 2 mass conservation so Stage 2 expands `m_plasma` rather
-#: than total `m_vapour`):
-#:
-#:     debye    (xi=1)   6.36e-5 V/m   30x   LOW
-#:     fletcher          1.17e-2 V/m    6.2x HIGH
-#:     measured          1.90e-3 V/m
-#:
-#: E is exactly linear in delta, so one measurement fixes xi:
-#: **xi = 30 reproduces the measurement to ~1%.**
-#:
-#: What was tried and did not work
-#: -------------------------------
-#: An energy-conservation bound on the aggressive closure. It implies 118 eV
-#: of drift energy per electron against 1.5 eV of thermal energy -- but at
-#: Zbar ~ 0.01 there are ~100 ions per electron, so the ion bulk reservoir
-#: holds ~11,800 eV per electron and 118 eV is ~1% of it. Implausible, but
-#: not forbidden, so energy does not constrain it. Recorded because a
-#: negative result that is not written down gets re-attempted.
-#:
-#: What this is and is not
-#: -----------------------
-#: This is a **calibration against a single published measurement**, not a
-#: derivation. Using it, the framework no longer *predicts* the absolute
-#: amplitude at that point -- it reproduces it by construction. What remains
-#: predictive is every *scaling*: with impact speed, projectile mass,
-#: material, observation frequency and sensor distance, none of which were
-#: used to fit xi.
-#:
-#: It is also a falsifiable claim about the plasma: it says the charge
-#: separation is ~30 Debye lengths. A PIC run (`solvers/picongpu_stage3`)
-#: measures delta directly and either confirms that or does not.
+#: They coincide when the ion velocity is the ion sound speed, because
+#: sqrt(m_i/m_e) c_s = v_te. Fletcher & Close apply the mass-ratio factor to
+#: the bulk expansion speed instead. Their ratio is therefore v_bulk / c_s,
+#: which depends on T_e: it is not a fixed factor.
 CALIBRATED_XI = 30.0
 
-#: Where CALIBRATED_XI came from, carried with the result so a number can be
-#: traced to its source.
 CALIBRATION_SOURCE = (
-    "Close et al., Phys. Plasmas 20, 092102 (2013): 1.9e-3 V/m at 916 MHz, "
-    "0.30 m, Fe on Al. Single point; xi is linear in E so it is exactly "
-    "determined by it (recalibrated to 30.0 after Stage 1->2 mass-conservation "
-    "fix).")
+    "Withdrawn. xi = 30 was fitted to Close et al., Phys. Plasmas 20, 092102 "
+    "(2013), 1.9e-3 V/m at 916 MHz and 0.30 m, but for a 1e-12 kg projectile; "
+    "the measured shots were 1e-18 to 1e-16 kg.")
+
+
+def _warn_if_calibrated(closure: str) -> None:
+    if closure == "calibrated":
+        warnings.warn(
+            "closure='calibrated' is a fixed xi = 30, not a calibration: it "
+            "was fitted at 1 ng to shots of 1-100 fg. Quote the 'debye' to "
+            "'fletcher' range instead.", UserWarning, stacklevel=3)
 
 
 def separation_from_shell(n_e: float, T_eV: float, area: float,
@@ -179,12 +166,9 @@ def separation_from_shell(n_e: float, T_eV: float, area: float,
         The O(1) coefficient xi in delta = xi * lambda_D.
     closure : {"debye", "calibrated", "fletcher"}
         "debye"      -- displacement of order the Debye length (conservative;
-                        follows from ambipolar force balance). 15x below the
-                        one available measurement.
-        "calibrated" -- the same form with xi = CALIBRATED_XI = 15, fixed by
-                        Close et al. (2013). Reproduces that measurement to
-                        2%. Use this for absolute amplitudes, and read
-                        CALIBRATED_XI's docstring before quoting one.
+                        follows from ambipolar force balance).
+        "calibrated" -- the same form with xi = CALIBRATED_XI = 30. Not a
+                        valid calibration; see CALIBRATED_XI.
         "fletcher" -- electrons acquire a bulk drift sqrt(m_i/m_e) times the
                       *ion bulk* drift, as assumed by Fletcher & Close (2017),
                       and are turned around after ~1/omega_pe.  Much larger
@@ -213,8 +197,6 @@ def separation_from_shell(n_e: float, T_eV: float, area: float,
     if closure == "debye":
         delta = separation_factor * lam
     elif closure == "calibrated":
-        # Same functional form as "debye", with xi fixed by measurement
-        # rather than assumed to be O(1). See CALIBRATED_XI.
         delta = separation_factor * CALIBRATED_XI * lam
     elif closure == "fletcher":
         # electrons acquire a bulk drift sqrt(mi/me) x the ion bulk drift and
@@ -226,7 +208,7 @@ def separation_from_shell(n_e: float, T_eV: float, area: float,
     else:
         raise ValueError(
             f"unknown closure {closure!r}; expected 'debye' (conservative), "
-            f"'calibrated' (xi from Close 2013) or 'fletcher' (aggressive)")
+            f"'calibrated' (fixed xi = 30, calibration withdrawn) or 'fletcher' (aggressive)")
 
     Q = E_CHARGE * n_e * area * lam
     p0 = Q * delta
@@ -269,6 +251,26 @@ class EMPResult:
     energy_radiated: float    # J
     peak_field: float         # V/m
     diagnostics: dict = field(default_factory=dict)
+    #: Receiver bandwidth [Hz]. ``E_t``, ``B_t``, ``peak_field`` and
+    #: ``energy_radiated`` are all the pulse as seen through it.
+    bandwidth: float | None = None
+    #: Grid and filtered spectra behind the waveform (independent of ``f``,
+    #: which only sets how far the plotted spectrum extends).
+    band_f: np.ndarray | None = None
+    band_E_spec: np.ndarray | None = None
+    band_B_spec: np.ndarray | None = None
+
+    @property
+    def spectral_peak(self) -> float | None:
+        """Frequency of the maximum of |E(f)|, or None if it is not on the grid.
+
+        The source spectrum rises towards the plasma frequency at the
+        transition (~1e14 Hz), so on any grid ending below that the largest
+        value sits at the last point. That is the edge of the grid, not a
+        property of the pulse, and it is reported as None.
+        """
+        k = int(np.argmax(self.psd))
+        return None if k >= int(0.99 * (len(self.f) - 1)) else float(self.f[k])
 
     @property
     def psd(self) -> np.ndarray:
@@ -314,13 +316,17 @@ class EMPResult:
         return float(np.sqrt(fluence / duration))
 
     def summary(self) -> str:
+        bw = ("" if self.bandwidth is None
+              else f" (0-{self.bandwidth/1e9:.3g} GHz receiver)")
+        fpk = self.spectral_peak
         return "\n".join([
             f"EMP at r = {self.r_sensor:.3f} m, theta = {self.theta_deg:.0f} deg",
-            f"  peak |E|            {self.peak_field:.3e} V/m",
-            f"  peak |B|            {self.peak_field/C_LIGHT:.3e} T",
-            f"  radiated energy     {self.energy_radiated:.3e} J",
-            f"  spectral peak       "
-            f"{self.f[np.argmax(self.psd)]:.3e} Hz",
+            f"  peak |E|            {self.peak_field:.3e} V/m{bw}",
+            f"  peak |B|            {self.peak_field/C_LIGHT:.3e} T{bw}",
+            f"  radiated energy     {self.energy_radiated:.3e} J{bw}",
+            "  spectral peak       "
+            + (f"{fpk:.3e} Hz" if fpk is not None else
+               f"above {self.f[-1]:.1e} Hz (not on this grid)"),
             f"  band 100-500 MHz    {self.band_field(1e8, 5e8):.3e} V/m",
             f"  band 0.5-2 GHz      {self.band_field(5e8, 2e9):.3e} V/m",
         ])
@@ -329,6 +335,48 @@ class EMPResult:
 # ---------------------------------------------------------------------------
 # Driver
 # ---------------------------------------------------------------------------
+
+#: Default receiver bandwidth [Hz]: covers both Close et al. bands (315 and
+#: 916 MHz) and is above the pass-band of ordinary spacecraft harness wiring.
+DEFAULT_BANDWIDTH = 1.0e9
+
+
+def _receiver_grid(bandwidth: float, n_freq: int):
+    """(f, H): frequency grid and a receiver response flat to `bandwidth`.
+
+    A cosine roll-off from B to 1.25 B rather than a brick wall, which would
+    ring in the time domain.
+    """
+    f = np.linspace(0.0, 1.25 * bandwidth, n_freq)
+    u = np.clip((f - bandwidth) / (0.25 * bandwidth), 0.0, 1.0)
+    return f, 0.5 * (1.0 + np.cos(np.pi * u))
+
+
+def _coherent_spectrum(w, p0, w0, gam, t):
+    """Phase-coherent sum over the expansion, integrated through resonance.
+
+    Evaluates ``P(w) = int p0 gam w0 / ((gam + i w)^2 + w0^2) dt``. The
+    resonance at ``w = w0(t)`` is only ``gam`` wide (1e-2 to 1e-3 of w0), so
+    sampling the integrand at a few hundred epochs leaves a comb of
+    unresolved lines whose height depends on the sampling. Over one interval
+    the coefficient varies slowly while w0 sweeps, and
+
+        int dw0 / (s^2 + w0^2) = arctan(w0 / s) / s,     s = gam + i w,
+
+    is exact. Re s > 0 keeps w0/s off the branch cut of arctan.
+    """
+    P = np.zeros_like(w, dtype=complex)
+    for k in range(len(t) - 1):
+        a, b = w0[k], w0[k + 1]
+        dt = t[k + 1] - t[k]
+        s = np.sqrt(gam[k] * gam[k + 1]) + 1j * w
+        c = np.sqrt(p0[k] * p0[k + 1] * gam[k] * gam[k + 1] * a * b) * dt
+        if abs(b - a) > 1e-9 * a:
+            P += c / (b - a) * (np.arctan(b / s) - np.arctan(a / s)) / s
+        else:
+            P += c / (s**2 + a * b)
+    return P
+
 
 def simulate_emp(exp: ExpansionResult,
                  r_sensor: float = 0.30,
@@ -342,7 +390,8 @@ def simulate_emp(exp: ExpansionResult,
                  include_near_field: bool = False,
                  ground_plane: bool = False,
                  apply_plasma_cutoff: bool = False,
-                 rng_seed: int = 0) -> EMPResult:
+                 rng_seed: int = 0,
+                 bandwidth: float = DEFAULT_BANDWIDTH) -> EMPResult:
     """Radiated EMP at a sensor, from the Stage-2 expansion history.
 
     The plume is integrated over `n_epochs` epochs from the collisional ->
@@ -350,12 +399,13 @@ def simulate_emp(exp: ExpansionResult,
     has lifetime ``1 / gamma``, so an interval ``dt`` contains ``gamma * dt``
     coherence lifetimes:
 
-    * ``coherent=True`` (upper bound): amplitudes sum in phase with
-      quadrature weight ``gamma * dt``, converging to the continuous integral
-      ``integral P(t, w) gamma(t) dt`` as ``n_epochs`` increases.
+    * ``coherent=True`` (upper bound): amplitudes sum in phase as the
+      continuous integral ``integral P(t, w) gamma(t) dt``, evaluated in
+      closed form across each interval (see `_coherent_spectrum`).
     * ``coherent=False`` (lower bound): powers sum incoherently with random
       phases and amplitude weight ``sqrt(gamma * dt)``, converging in mean
-      square to ``integral |P(t, w)|^2 gamma(t) dt``.
+      square to ``integral |P(t, w)|^2 gamma(t) dt``. Sampled at the epochs,
+      so its spectrum is a comb unless ``n_epochs`` resolves the linewidth.
 
     Parameters
     ----------
@@ -367,7 +417,13 @@ def simulate_emp(exp: ExpansionResult,
         Angle from the dipole axis (the surface normal).  90 deg is broadside
         (maximum), 0 deg is on-axis (null).
     f_max, n_freq : float, int
-        Band and resolution of the reported spectrum and waveform.
+        Extent and resolution of the reported spectrum ``E_spec``. They do
+        not affect the waveform or any peak value.
+    bandwidth : float
+        Receiver bandwidth [Hz] through which the waveform, peak fields,
+        radiated energy and Stage-4 coupling are evaluated. It has to be
+        stated: the source spectrum rises all the way to ~1e14 Hz, so a
+        "peak field" without a bandwidth has no definite value.
     separation_factor, closure :
         Passed to `separation_from_shell`.
     coherent : bool
@@ -387,6 +443,7 @@ def simulate_emp(exp: ExpansionResult,
         through the local plume layer (`propagation.transmission`), enforcing
         evanescence below the local plasma cutoff (default False).
     """
+    _warn_if_calibrated(closure)
     if not exp.transition:
         raise ValueError(
             "No collisional->collisionless transition found in the expansion "
@@ -409,17 +466,12 @@ def simulate_emp(exp: ExpansionResult,
         if len(idx) > 2:
             dts[1:-1] = 0.5 * (ts[2:] - ts[:-2])
 
-    rng = np.random.default_rng(rng_seed)
-
     f = np.linspace(0.0, f_max, n_freq)
-    w = 2.0 * np.pi * f
-    P = np.zeros_like(w, dtype=complex)
-    sources: list[ChargeSeparation] = []
-
-    if apply_plasma_cutoff:
-        from .propagation import refractive_index
+    f_band, H = _receiver_grid(bandwidth, n_freq)
 
     m_ion = exp.material.m_atom
+    sources: list[ChargeSeparation] = []
+    keep, L_src = [], []
     for k, i in enumerate(idx):
         n_e = exp.n_e[i]
         if n_e <= 0 or exp.T_eV[i] <= 0:
@@ -436,62 +488,92 @@ def simulate_emp(exp: ExpansionResult,
         if cs.p0 <= 0 or cs.omega <= 0:
             continue
         sources.append(cs)
-
-        # Fourier transform of p(t) = p0 exp(-g t) sin(w0 t) H(t):
-        #   P(w) = p0 w0 / ((g + i w)^2 + w0^2)
-        g, w0 = cs.gamma, cs.omega
-        denom = (g + 1j * w) ** 2 + w0**2
-        contrib = cs.p0 * w0 / denom
-        if apply_plasma_cutoff:
-            # WKB escape attenuation across one density scale length L
-            N_ref = refractive_index(np.maximum(w, 1e-30), n_e, exp.nu_ei[i])
-            kappa = np.maximum(np.imag(N_ref) * w / C_LIGHT, 0.0)
-            contrib = contrib * np.exp(-np.minimum(kappa * L, 700.0))
-        gdt = max(g * float(dts[k]), 0.0)
-        if coherent:
-            # Common-phase coherent upper bound (causal at retarded trigger).
-            P += contrib * gdt
-        else:
-            phase = np.exp(1j * rng.uniform(0, 2 * np.pi))
-            P += contrib * np.sqrt(gdt) * phase
-
+        keep.append(k)
+        L_src.append(L)
     if not sources:
         raise ValueError("No radiating shells found.")
 
+    p0s = np.array([c.p0 for c in sources])
+    w0s = np.array([c.omega for c in sources])
+    gams = np.array([c.gamma for c in sources])
+    t_src = ts[keep]
+
+    def escape(w, k):
+        """WKB attenuation across one density scale length at epoch k."""
+        from .propagation import refractive_index
+        i = idx[keep[k]]
+        N_ref = refractive_index(np.maximum(w, 1e-30), exp.n_e[i],
+                                 exp.nu_ei[i])
+        kappa = np.maximum(np.imag(N_ref) * w / C_LIGHT, 0.0)
+        return np.exp(-np.minimum(kappa * L_src[k], 700.0))
+
+    def dipole_spectrum(w):
+        if coherent:
+            if not apply_plasma_cutoff:
+                return _coherent_spectrum(w, p0s, w0s, gams, t_src)
+            P = np.zeros_like(w, dtype=complex)
+            for k in range(len(p0s) - 1):
+                sl = slice(k, k + 2)
+                P += (_coherent_spectrum(w, p0s[sl], w0s[sl], gams[sl],
+                                         t_src[sl])
+                      * np.sqrt(escape(w, k) * escape(w, k + 1)))
+            return P
+        rng = np.random.default_rng(rng_seed)
+        P = np.zeros_like(w, dtype=complex)
+        for k, (p0, w0, g) in enumerate(zip(p0s, w0s, gams)):
+            # Fourier transform of p0 exp(-g t) sin(w0 t) H(t)
+            c = p0 * w0 / ((g + 1j * w) ** 2 + w0**2)
+            if apply_plasma_cutoff:
+                c = c * escape(w, k)
+            phase = np.exp(1j * rng.uniform(0, 2 * np.pi))
+            P += c * np.sqrt(max(g * float(dts[keep[k]]), 0.0)) * phase
+        return P
+
     image_factor = 2.0 if ground_plane else 1.0
-    P_eff = image_factor * P
-
     sin_th = np.sin(np.radians(theta_deg))
-    if include_near_field:
-        k_w = w / C_LIGHT
-        r = r_sensor
-        # Exact dipole transverse field (Jackson eq. 9.18, exp(+iwt) -> -iwt
-        # Fourier convention: d/dt -> +i*w, so E_rad = -w^2/(4 pi eps0 c^2 r)).
-        E_spec = (sin_th / (4.0 * np.pi * EPS_0)
-                  * (-k_w**2 / r + 1j * k_w / r**2 + 1.0 / r**3) * P_eff)
-        E_spec[0] = 0.0
-        B_spec = (MU_0 * sin_th / (4.0 * np.pi)
-                  * (-w * k_w / r + 1j * w / r**2) * P_eff)
-        B_spec[0] = 0.0
-    else:
-        # E(w) = -mu0 sin(theta) w^2 P(w) / (4 pi r)
-        E_spec = -MU_0 * sin_th * w**2 * P_eff / (4.0 * np.pi * r_sensor)
-        B_spec = E_spec / C_LIGHT
 
-    # --- time domain via inverse FFT (real signal) -----------------------
-    df = f[1] - f[0]
-    n_t = 2 * (n_freq - 1)
-    norm_ifft = (n_freq - 1) * 2.0 * df
-    E_t = np.fft.irfft(E_spec, n=n_t) * norm_ifft
-    t = np.arange(n_t) / (n_t * df)
-    B_t = (np.fft.irfft(B_spec, n=n_t) * norm_ifft
+    def fields(w, P_eff):
+        """(E, B) spectra at the sensor from the dipole spectrum."""
+        if include_near_field:
+            k_w = w / C_LIGHT
+            r = r_sensor
+            # Exact dipole transverse field (Jackson eq. 9.18, exp(+iwt) ->
+            # -iwt Fourier convention: d/dt -> +i*w, so
+            # E_rad = -w^2/(4 pi eps0 c^2 r)).
+            E = (sin_th / (4.0 * np.pi * EPS_0)
+                 * (-k_w**2 / r + 1j * k_w / r**2 + 1.0 / r**3) * P_eff)
+            B = (MU_0 * sin_th / (4.0 * np.pi)
+                 * (-w * k_w / r + 1j * w / r**2) * P_eff)
+            E[0] = B[0] = 0.0
+            return E, B
+        # E(w) = -mu0 sin(theta) w^2 P(w) / (4 pi r)
+        E = -MU_0 * sin_th * w**2 * P_eff / (4.0 * np.pi * r_sensor)
+        return E, E / C_LIGHT
+
+    P_eff = image_factor * dipole_spectrum(2.0 * np.pi * f)
+    E_spec, B_spec = fields(2.0 * np.pi * f, P_eff)
+
+    # --- what the receiver sees, on its own grid --------------------------
+    w = 2.0 * np.pi * f_band
+    P_band = H * image_factor * dipole_spectrum(w)
+    E_band, B_band = fields(w, P_band)
+
+    # Inverse FFT, zero-padded 4x so the peak is not missed between samples.
+    # The filter has a short acausal precursor, which an FFT wraps to the end
+    # of the window; rolling the record puts it before t = 0 where it belongs.
+    df = f_band[1] - f_band[0]
+    n_t = 8 * (n_freq - 1)
+    lead = n_t // 16
+    t = (np.arange(n_t) - lead) / (n_t * df)
+    E_t = np.roll(np.fft.irfft(E_band, n=n_t) * n_t * df, lead)
+    B_t = (np.roll(np.fft.irfft(B_band, n=n_t) * n_t * df, lead)
            if include_near_field else E_t / C_LIGHT)
 
     # --- radiated energy: Larmor integrated over the source spectrum -----
     # Over the upper half-space (with ground_plane=True) radiated energy is
     # half of the 4 pi integral of the 2x image field = 2x free-space energy.
     half_space = 0.5 if ground_plane else 1.0
-    dUdw = half_space * MU_0 * w**4 * np.abs(P_eff) ** 2 / (6.0 * np.pi**2 * C_LIGHT)
+    dUdw = half_space * MU_0 * w**4 * np.abs(P_band) ** 2 / (6.0 * np.pi**2 * C_LIGHT)
     U = float(trapezoid(dUdw, w))
 
     return EMPResult(
@@ -506,6 +588,10 @@ def simulate_emp(exp: ExpansionResult,
             "apply_plasma_cutoff": apply_plasma_cutoff,
             "separation_factor": separation_factor,
             "omega_peak": float(sources[0].omega),
+            # False: the plume was not followed until its plasma frequency
+            # fell into the receiver band, so only the off-resonant tail is
+            # present. Extend t_end.
+            "resonance_in_band": bool(w0s.min() < 2.0 * np.pi * bandwidth),
             "f_pe_transition": exp.transition["f_pe"],
             "dipole_moments": np.array([s.p0 for s in sources]),
             "omegas": np.array([s.omega for s in sources]),
@@ -513,6 +599,8 @@ def simulate_emp(exp: ExpansionResult,
             "P_spec": P_eff,
             "B_spec": B_spec,
         },
+        bandwidth=float(bandwidth), band_f=f_band,
+        band_E_spec=E_band, band_B_spec=B_band,
     )
 
 
@@ -577,6 +665,7 @@ def emission_at_frequency(exp: ExpansionResult, f_Hz: float,
     This is the correct comparison with the Close et al. (2013) patch-antenna
     measurements at 315 MHz and 916 MHz.
     """
+    _warn_if_calibrated(closure)
     n_res = resonant_density(f_Hz)
     n_e = exp.n_e
     if n_res > np.nanmax(n_e) or n_res < np.nanmin(n_e[n_e > 0]):

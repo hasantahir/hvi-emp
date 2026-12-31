@@ -204,7 +204,7 @@ def test_idefix_epoch_selection(scenario):
 
 
 def test_idefix_reports_when_the_plume_never_couples_to_the_field(scenario):
-    """A picogram plume in the geomagnetic field carves no cavity.
+    """A nanogram-impact plume in the geomagnetic field carves no cavity.
 
     Silently returning the last sample would look like a valid cavity setup.
     The bridge has to say that the regime does not apply.

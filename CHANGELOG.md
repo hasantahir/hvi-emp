@@ -15,6 +15,33 @@ diffs, which no longer exist. From b14 onwards, use `git log`.
 
 ## Unreleased
 
+### Corrected results: EMP amplitude, spectral peak and reference mass
+
+These change reported numbers. Do not mix EMP results from v1.0.0 with
+later ones.
+
+- **Mass label.** The reference case has always been `mass=1e-12` kg, which is
+  1 ng. It was labelled 1 pg in the docs, examples and figures. No result changes.
+- **ξ = 30 calibration withdrawn.** It was fitted at 1 ng to the Close et al.
+  (2013) amplitude, which was measured at 1–100 fg. `closure="calibrated"` still
+  runs as a fixed ξ = 30 and now warns.
+- **No 100 K temperature floor.** `IonisationTable.temperature` continues below
+  the table as a neutral monatomic gas, and the 1T energy equation has its own
+  absolute tolerance. The 1T plume now cools adiabatically, to below 1 K at the
+  916 MHz epoch, so 1T resonant fields fall sharply. Use `expansion_model="2T"`
+  for EMP amplitudes. Frozen charge is unchanged.
+- **Peak field, energy and coupled voltage no longer depend on `f_max` or
+  `n_freq`.** They are computed for a declared receiver `bandwidth` (new argument
+  of `simulate_emp` and `run_scenario`, `--bandwidth`, default 1 GHz) with the
+  resonance integrated in closed form. They do depend on that bandwidth.
+- **65 MHz and 3.7 GHz spectral peaks withdrawn.** Both were set by the grid.
+  `EMPResult.spectral_peak`, and `spectral_peak_Hz` in `--json`, are null when
+  the maximum is at a grid edge.
+- **`validate` is 33/36 with 3 open items** (was 34/36 with 2). The measured
+  1.9 mV/m no longer lies inside the default 1T closure range at 100 fg. It does
+  with 2T.
+- `paper/make_figures.py`: `closure_bracket` now shows 1–100 fg Fe on W.
+
 ### CUDA SPH, Thin-Plate / Whipple Perforation, Half-Space MHD & Campaign Automation
 
 - **CUDA SPH Stage 1 (`sph` branch — `miluphcuda`):** Added

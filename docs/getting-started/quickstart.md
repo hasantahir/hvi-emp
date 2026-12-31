@@ -13,7 +13,7 @@ HVI_EMP_WORKERS=1 python -m hvi_emp doctor
 python -m hvi_emp validate
 ```
 
-`validate` compares the reduced model against 36 published shock, ionisation, charge-yield, and EMP benchmarks (34 pass, 2 tracked open items; see [Validation & Uncertainty](../physics/validation.md)).
+`validate` compares the reduced model against 36 published shock, ionisation, charge-yield, and EMP benchmarks (33 pass, 3 tracked open items; see [Validation & Uncertainty](../physics/validation.md)).
 
 To inspect the 8 built-in materials (`Al`, `Fe`, `W`, `Cu`, `SiO2`, `Kapton`, `Olivine`, `Dolomite`):
 
@@ -25,7 +25,7 @@ python -m hvi_emp materials
 
 ## 2. Run a Single Impact Scenario
 
-Run a reference meteoroid impact (1 pg iron sphere hitting aluminium at 50 km/s, normal incidence) using the recommended high-velocity configuration (Tillotson EOS + two-temperature expansion + 30 µT LEO geomagnetic field):
+Run a reference meteoroid impact (1 ng iron sphere hitting aluminium at 50 km/s, normal incidence) using the recommended high-velocity configuration (Tillotson EOS + two-temperature expansion + 30 µT LEO geomagnetic field):
 
 ```bash
 python -m hvi_emp run \
@@ -64,7 +64,7 @@ print(sc.summary())
    - *Key distinction:* Compare `Q_frozen` (not `impact.Q_free`) against Retarding Potential Analyser (RPA) measurements; dense-core recombination reduces free charge substantially during expansion.
 3. **Geomagnetic Cavity (`sc.cavity`, when `B0 > 0`):** Raizer pressure-balance radius $R_B$, turnaround time, magnetic Reynolds number $\mathrm{Re}_m$, and low-frequency magnetic-dipole pulse at the sensor.
 4. **Stage 3 — EMP (`sc.emp`):** Broadband peak $|E|$ and $|B|$, radiated energy, band-integrated fields, and resonant-shell narrowband responses (e.g. 315 MHz and 916 MHz) with near/far-field parameter $kr$.
-   - *Key distinction:* Compare the resonant-shell narrowband values against tuned antenna measurements, and always quote the closure bracket (`closure="debye"` vs `"fletcher"`, with `"calibrated"` matched to Close et al. 2013).
+   - *Key distinction:* Compare the resonant-shell narrowband values against tuned antenna measurements, and always quote the closure bracket (`closure="debye"` vs `"fletcher"`). Broadband peak fields are for the declared receiver `bandwidth` (1 GHz by default).
 5. **Stage 4 — Coupling & Verdict (`sc.charging`, `sc.coupling`, `sc.assessment`):** Surface floating potential, dielectric differential voltage and ESD risk, metallic-wall and Bethe slot-aperture shielding, induced loop/monopole voltage, and qualitative spacecraft anomaly verdict.
 6. **Validity Warnings (`sc.warnings`):** Explicit flags whenever a scenario extrapolates outside a model's validated regime (e.g., linear $U_s$–$u_p$ above ~30 km/s, strong coupling $\Gamma > 1$, or oblique incidence > 45°).
 

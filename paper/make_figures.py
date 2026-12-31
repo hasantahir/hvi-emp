@@ -49,17 +49,15 @@ sys.path.insert(0, str(ROOT))
 import numpy as np  # noqa: E402
 
 import hvi_emp  # noqa: E402
-from hvi_emp import run_scenario, velocity_sweep  # noqa: E402
+from hvi_emp import emission_at_frequency, run_scenario, velocity_sweep  # noqa: E402
 from hvi_emp import validation  # noqa: E402
 
-#: The reference case: 1 pg iron on aluminium at 50 km/s, sensor at 0.30 m
+#: The reference case: 1 ng iron on aluminium at 50 km/s, sensor at 0.30 m
 #: (the Close et al. 2013 standoff).
 REFERENCE_CASE = dict(projectile="Fe", target="Al", mass=1e-12,
                       velocity=50e3, t_end=1e-5, r_sensor=0.30)
 CLOSE2013_E916 = 1.9e-3          # V/m at 916 MHz, 0.30 m (Close et al. 2013)
 BANDS = (315e6, 916e6)
-#: Above this the reduced-chain spectrum is set by the time grid, not physics.
-F_RESOLVED = 200e6
 
 #: Output figure formats (vector SVG/PDF/EPS + IEEE 600-DPI line-art PNG).
 DEFAULT_FORMATS = ("svg", "pdf", "eps", "png")
@@ -481,70 +479,50 @@ def fig_charge_yield_vs_velocity():
 
 
 def fig_closure_bracket():
-    """Peak in-band field for each charge-separation closure vs Close 2013."""
-    names, e315, e916, gp = [], [], [], []
-    for closure in ("debye", "calibrated", "fletcher"):
-        for ground in (False, True):
-            sc = _reference(closure=closure, ground_plane=ground)
-            names.append(closure)
-            gp.append(int(ground))
-            e315.append(sc.bands[315e6]["E_peak"] if sc.bands[315e6]["reached"] else np.nan)
-            e916.append(sc.bands[916e6]["E_peak"] if sc.bands[916e6]["reached"] else np.nan)
-    cols = {"closure": names, "ground_plane": gp, "E_315MHz_V_m": e315,
-            "E_916MHz_V_m": e916, "close2013_E_916MHz_V_m": CLOSE2013_E916}
-    e916_free = [e for e, g in zip(e916, gp) if not g]
-    params = {"case": REFERENCE_CASE,
-              "bracket_916MHz_free_space": float(np.nanmax(e916_free) / np.nanmin(e916_free))}
+    """916 MHz field range against Close et al. (2013), at their masses.
+
+    Fe -> W at 50 km/s, 1-100 fg, for both expansion models.
+    """
+    masses = (1e-18, 1e-17, 1e-16)
+    cols = {"mass_kg": [], "expansion_model": [], "E_debye_V_m": [],
+            "E_fletcher_V_m": [], "close2013_E_916MHz_V_m": CLOSE2013_E916}
+    for model in ("1T", "2T"):
+        for m in masses:
+            cols["mass_kg"].append(m)
+            cols["expansion_model"].append(model)
+            exp = run_scenario("Fe", "W", mass=m, velocity=50e3,
+                               expansion_model=model).expansion
+            for closure in ("debye", "fletcher"):
+                b = emission_at_frequency(exp, 916e6, r_sensor=0.30,
+                                          closure=closure)
+                cols[f"E_{closure}_V_m"].append(
+                    b["E_peak"] if b["reached"] else np.nan)
+    lo, hi = np.array(cols["E_debye_V_m"]), np.array(cols["E_fletcher_V_m"])
+    params = {"projectile": "Fe", "target": "W", "velocity": 50e3,
+              "r_sensor": 0.30,
+              "contains_measurement": {
+                  f"{e} {m * 1e18:g} fg": bool(a <= CLOSE2013_E916 <= b)
+                  for e, m, a, b in zip(cols["expansion_model"],
+                                        cols["mass_kg"], lo, hi)}}
 
     def draw(plt):
-        fig, ax = plt.subplots(figsize=(STYLE["single_column"], 3.05))
-        x = np.arange(3)
-        free = [i for i, g in enumerate(gp) if not g]
-        grnd = [i for i, g in enumerate(gp) if g]
-        y_free = [e916[i] for i in free]
-        y_grnd = [e916[i] for i in grnd]
-        y_315 = [e315[i] for i in free]
-
-        _pgf_grid(ax, axis="y")
-
-        # Shaded 3D3V PIConGPU resolved band — completely unobstructed across full width!
-        ax.axhspan(0.504, 0.813, color=_tint(PAL["teal"], 0.82), zorder=0)
-        ax.axhline(0.504, color=PAL["teal"], lw=0.65, ls=":", zorder=1)
-        ax.axhline(0.813, color=PAL["teal"], lw=0.65, ls=":", zorder=1)
-        ax.text(1.0, 1.35, r"3D3V PIConGPU ($256^3$–$320^3$)",
-                fontsize=7.5, color=PAL["teal"], va="bottom", ha="center",
-                bbox=_halo(pad=0.06), zorder=5)
-
-        for xi, y0, y1, y3 in zip(x, y_free, y_grnd, y_315):
-            ax.plot([xi - 0.14, xi - 0.14], [1.5e-5, y0], color=_tint(PAL["navy"], 0.50), lw=0.95, zorder=1)
-            ax.plot([xi, xi], [1.5e-5, y3], color=_tint(PAL["amber"], 0.45), lw=0.85, ls=":", zorder=1)
-            ax.plot([xi + 0.14, xi + 0.14], [1.5e-5, y1], color=_tint(PAL["vermilion"], 0.50), lw=0.95, zorder=1)
-
-        ax.semilogy(x - 0.14, y_free, "o", ms=5.4, color=PAL["navy"],
-                    markeredgecolor="#FFFFFF", markeredgewidth=0.5,
-                    label="916 MHz, free space", zorder=4)
-        ax.semilogy(x + 0.14, y_grnd, "s", ms=5.0, color=PAL["vermilion"],
-                    markeredgecolor="#FFFFFF", markeredgewidth=0.5,
-                    label="916 MHz, ground plane", zorder=4)
-        ax.semilogy(x, y_315, "^", ms=5.2, color="#FFFFFF",
-                    markeredgecolor=PAL["amber"], markeredgewidth=1.1,
-                    label="315 MHz, free space", zorder=5)
-
+        fig, ax = plt.subplots(figsize=(STYLE["single_column"], 2.75))
+        _pgf_grid(ax)
+        for k, (model, shift, col, mk, lbl) in enumerate((
+                ("1T", 0.86, PAL["navy"], "o", "One temperature"),
+                ("2T", 1.16, PAL["vermilion"], "s", "Two temperatures"))):
+            sel = slice(3 * k, 3 * k + 3)
+            x = np.array(masses) * 1e18 * shift
+            ax.vlines(x, lo[sel], hi[sel], color=col, lw=1.3,
+                      ls="-" if k == 0 else "--", zorder=2)
+            for y, name in ((lo[sel], lbl), (hi[sel], None)):
+                ax.plot(x, y, mk, ms=4.8, color=col, label=name, zorder=4,
+                        markeredgecolor="#FFFFFF", markeredgewidth=0.5)
         ax.axhline(CLOSE2013_E916, color=PAL["ink"], ls="--", lw=0.95,
                    label="Close et al. (2013)", zorder=3)
-
-        br = params["bracket_916MHz_free_space"]
-        _dim_arrow_v(ax, 2.34, y_free[0], y_free[2], f"${br:.0f}\\times$",
-                     PAL["vermilion"], x_text_offset=0.10, log_y=True)
-
-        ax.set_xticks(x)
-        ax.set_xticklabels([r"Debye" "\n" r"$(\xi=1)$",
-                            r"Calibrated" "\n" r"$(\xi=30)$",
-                            r"Fletcher" "\n" r"$(\xi=191)$"])
-        ax.set_xlim(-0.48, 2.95)
-        ax.set_ylim(1.5e-5, 5.5e0)
-        ax.set_ylabel(r"Peak field at $0.30\,\mathrm{m}$ ($\mathrm{V/m}$)")
-        # Place legend cleanly ABOVE the axes frame -> zero overlap with ANY data or band!
+        ax.set(xscale="log", yscale="log", xlim=(0.5, 200),
+               xlabel=r"Projectile mass ($\mathrm{fg}$)",
+               ylabel=r"$E_{916\,\mathrm{MHz}}$ at $0.30\,\mathrm{m}$ ($\mathrm{V/m}$)")
         ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.02),
                   ncol=2, frameon=True, fontsize=7.5, columnspacing=0.9)
         fig.tight_layout()
@@ -554,116 +532,52 @@ def fig_closure_bracket():
 
 
 def fig_pulse_spectrum():
-    """Reference-case E(t) and |E(f)| with TikZ spy zoom inset and measured bands."""
-    sc = _reference(closure="calibrated")
+    """Reference-case E(t) and |E(f)| with the measured bands marked."""
+    sc = _reference()
     e = sc.emp
     cols_t = {"t_s": e.t, "E_t_V_m": e.E_t, "B_t_T": e.B_t}
     cols_f = {"f_Hz": e.f, "abs_E_spec": np.abs(e.E_spec), "psd": e.psd}
-    f_peak = float(e.f[np.argmax(e.psd)])
-    low = (e.f > 0) & (e.f < F_RESOLVED)
-    f_peak_low = float(e.f[low][np.argmax(e.psd[low])])
-    params = {"case": REFERENCE_CASE, "closure": "calibrated",
-              "f_peak_Hz": f_peak,
-              "f_peak_below_resolved_limit_Hz": f_peak_low,
-              "resolved_limit_Hz": F_RESOLVED,
+    # There is no spectral peak to report: the source spectrum rises to the
+    # plasma frequency at the transition (~1e14 Hz). Peak field is defined by
+    # the receiver bandwidth, which is recorded with it.
+    params = {"case": REFERENCE_CASE, "closure": "debye",
+              "bandwidth_Hz": e.bandwidth,
+              "f_pe_transition_Hz": float(e.diagnostics["f_pe_transition"]),
               "peak_field_V_m": float(e.peak_field)}
 
     def draw(plt):
-        from matplotlib.patches import ConnectionPatch, Rectangle
-
         fig, ax = plt.subplots(1, 2, figsize=(STYLE["double_column"], 2.75))
-        t_us = e.t * 1e6
-
-        # (a) Time-domain waveform in lower region, TikZ \spy zoom box cleanly in upper white space!
         _pgf_grid(ax[0])
         ax[0].axhline(0.0, color=PAL["slate"], lw=0.6)
-        ax[0].plot(t_us, e.E_t, color=PAL["navy"], lw=1.0, zorder=3)
-        ax[0].set(xlabel=r"Time $t$ ($\mu\mathrm{s}$)",
+        ax[0].plot(e.t * 1e9, e.E_t, color=PAL["navy"], lw=1.0, zorder=3)
+        ax[0].set(xlabel=r"Time $t$ ($\mathrm{ns}$)",
                   ylabel=r"Electric field $E(t)$ ($\mathrm{V/m}$)",
-                  xlim=(-0.03, float(t_us[-1]) * 1.02),
-                  ylim=(-0.98, 1.65))
-        ax[0].set_yticks([-0.8, -0.4, 0.0, 0.4, 0.8, 1.2])
+                  xlim=(-5, 20))
         _panel_tag(ax[0], "a")
 
-        t_lo, t_hi = 0.0, 0.035
-        y_lo, y_hi = -0.90, 0.55
-        spy_rect = Rectangle((t_lo, y_lo), t_hi - t_lo, y_hi - y_lo,
-                             facecolor=_tint(PAL["vermilion"], 0.88),
-                             edgecolor=PAL["vermilion"], lw=0.8, ls="-", zorder=2)
-        ax[0].add_patch(spy_rect)
-
-        # Inset placed strictly above y = 0.58 -> ZERO overlap with main E(t) line or ticks!
-        axins = ax[0].inset_axes([0.28, 0.56, 0.68, 0.40])
-        m = (t_us >= t_lo) & (t_us <= t_hi)
-        axins.set_facecolor("#FFFFFF")
-        _pgf_grid(axins)
-        axins.axhline(0.0, color=PAL["slate"], lw=0.55)
-        axins.plot(t_us[m] * 1e3, e.E_t[m], color=PAL["vermilion"], lw=1.0, zorder=3)
-        axins.set_xlim(0.0, t_hi * 1e3)
-        axins.set_ylim(y_lo, y_hi)
-        axins.set_yticks([-0.5, 0.0, 0.5])
-        axins.set_xlabel(r"$t$ ($\mathrm{ns}$)", fontsize=7.5, labelpad=1.5)
-        axins.tick_params(labelsize=7.5, top=True, right=True, direction="in")
-        axins.text(0.96, 0.88, "0–35 ns zoom",
-                   transform=axins.transAxes, ha="right", va="top",
-                   fontsize=7.5, color=PAL["vermilion"], bbox=_halo(pad=0.05))
-        for sp in axins.spines.values():
-            sp.set_color(PAL["vermilion"])
-            sp.set_linewidth(0.8)
-
-        # Clean tangent connector from spy box top-right to inset bottom-left
-        con1 = ConnectionPatch(xyA=(t_hi, y_hi), coordsA=ax[0].transData,
-                               xyB=(0.0, y_hi), coordsB=axins.transData,
-                               color=PAL["vermilion"], lw=0.75, ls="--")
-        con2 = ConnectionPatch(xyA=(t_hi, 0.0), coordsA=ax[0].transData,
-                               xyB=(0.0, y_lo), coordsB=axins.transData,
-                               color=PAL["vermilion"], lw=0.75, ls="--")
-        fig.add_artist(con1)
-        fig.add_artist(con2)
-
-        # (b) Energy spectral density — generous margins, >= 7.5 pt labels, zero overlap
         f_mhz = e.f[1:] / 1e6
-        psd = np.maximum(e.psd[1:], 1e-35)
-        f_max_plot = max(float(f_mhz[-1]), 8500.0)
+        psd = e.psd[1:]
+        bw, f_end = e.bandwidth / 1e6, float(f_mhz[-1])
+        shade = _tint(PAL["slate"], 0.89)
         _pgf_grid(ax[1])
-        ax[1].axvspan(F_RESOLVED / 1e6, f_max_plot,
-                      color=_tint(PAL["slate"], 0.89), zorder=0)
-        ax[1].axvline(F_RESOLVED / 1e6, color=PAL["slate"], ls="-", lw=0.65, zorder=1)
+        ax[1].axvspan(bw, f_end, color=shade, zorder=0)
+        ax[1].axvline(bw, color=PAL["slate"], lw=0.65, zorder=1)
         ax[1].loglog(f_mhz, psd, color=PAL["navy"], lw=1.1, zorder=3)
-
-        # Place Grid-limited label strictly between 916 MHz line and right spine!
-        ax[1].text(2750.0, 2.2e-29,
-                   "Grid-limited\n($>200\\,\\mathrm{MHz}$)",
-                   ha="center", va="bottom", fontsize=7.5,
-                   style="italic", color=PAL["slate"],
-                   bbox=_halo(fc=_tint(PAL["slate"], 0.89), pad=0.05))
-
-        for b_hz, col_b, lbl_b in ((315e6, PAL["teal"], "315 MHz"),
-                                   (916e6, PAL["purple"], "916 MHz")):
-            ax[1].axvline(b_hz / 1e6, color=col_b, ls=":", lw=1.05, zorder=2)
-            ax[1].text(b_hz / 1e6 * 1.18, 2.5e-26, lbl_b, rotation=90,
-                       va="bottom", ha="left", fontsize=7.5, color=col_b,
-                       bbox=_halo(fc=_tint(PAL["slate"], 0.89), pad=0.04))
-
-        ax[1].axvline(f_peak_low / 1e6, color=PAL["vermilion"], ls="--", lw=0.95, zorder=4)
-        pk_psd = psd[np.argmin(np.abs(f_mhz - f_peak_low / 1e6))]
-        ax[1].scatter([f_peak_low / 1e6], [pk_psd], s=22, color=PAL["vermilion"],
-                      edgecolors="#FFFFFF", linewidths=0.5, zorder=5)
-        ax[1].annotate(
-            f"Peak\n{f_peak_low/1e6:.1f} MHz",
-            xy=(f_peak_low / 1e6, pk_psd),
-            xytext=(2.5, 4e-21),
-            fontsize=7.5, color=PAL["vermilion"], bbox=_halo(pad=0.06),
-            arrowprops=dict(arrowstyle="->,head_length=0.3,head_width=0.18",
-                            color=PAL["vermilion"], lw=0.85,
-                            connectionstyle="arc3,rad=-0.12"),
-        )
         ax[1].set(xlabel=r"Frequency $f$ ($\mathrm{MHz}$)",
                   ylabel=r"$|E(f)|^2$ ($\mathrm{V^2\,m^{-2}\,Hz^{-2}}$)",
-                  xlim=(1.0, f_max_plot), ylim=(1e-30, 8e-19))
+                  xlim=(1.0, f_end))
+        top = ax[1].get_xaxis_transform()
+        for b_hz, col_b in zip(BANDS, (PAL["teal"], PAL["purple"])):
+            ax[1].axvline(b_hz / 1e6, color=col_b, ls=":", lw=1.05, zorder=2)
+            ax[1].text(b_hz / 1e6 / 1.12, 0.05, f"{b_hz / 1e6:.0f} MHz",
+                       transform=top, rotation=90, va="bottom", ha="right",
+                       fontsize=7.5, color=col_b, bbox=_halo(pad=0.04))
+        ax[1].text(np.sqrt(bw * f_end), 0.05, "Above\nreceiver\nbandwidth",
+                   transform=top, ha="center", va="bottom", fontsize=7.5,
+                   style="italic", color=PAL["slate"],
+                   bbox=_halo(fc=shade, pad=0.05))
         _panel_tag(ax[1], "b")
-
-        fig.subplots_adjust(left=0.10, right=0.985, top=0.90, bottom=0.18, wspace=0.34)
+        fig.tight_layout()
         return fig
 
     return {"time": cols_t, "spectrum": cols_f}, params, draw

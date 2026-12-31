@@ -1,4 +1,4 @@
-# The reference case: 1 pg of iron onto aluminium at 50 km/s.
+# The reference case: 1 ng of iron onto aluminium at 50 km/s.
 projectile: Fe
 target: Al
 # Projectile size: give EITHER mass (kg) OR diameter (m), never both.
@@ -29,13 +29,14 @@ plume_expansion_factor: 3.0
 r_sensor: 0.30         # m, sensor standoff
 theta_deg: 90.0        # observation angle from the plume axis
 # Charge-separation closure -- THE dominant uncertainty in EMP amplitude.
-# "debye" is conservative, "calibrated" (xi=30) matches Close 2013, and
-# "fletcher" is aggressive (~191x above debye). See docs/physics/validation.md.
+# "debye" is conservative and "fletcher" is aggressive; quote both.
+# "calibrated" (xi=30) is kept for old configs; its calibration is withdrawn. See docs/physics/validation.md.
 closure: debye
 separation_factor: 1.0        # the O(1) coefficient xi in delta = xi * lambda_D
 ground_plane: false           # 2x conducting-panel image dipole enhancement
 apply_plasma_cutoff: false    # WKB plasma-cutoff attenuation in Stage 3
 B0: 0.0                       # ambient geomagnetic field [T] (30e-6 for LEO)
 initial_potential: 0.0        # pre-impact dielectric surface potential [V]
+bandwidth: 1.0e+9             # receiver bandwidth for peak field / coupling [Hz]
 aperture_length: 0.0          # longest unsealed enclosure seam/slot [m]
 bands: [315.0e+6, 916.0e+6]

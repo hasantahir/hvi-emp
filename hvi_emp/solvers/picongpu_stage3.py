@@ -18,7 +18,7 @@ Two features map onto this problem unusually well:
 * **Probe particles.**  A stationary, non-interacting species carrying
   ``probeE`` and ``probeB`` records the fields at chosen points over time --
   which is precisely a patch antenna at 0.30 m, the measurement in Close et
-  al. (2013) that Stage 3 is calibrated against.  No full-field dumps needed.
+  al. (2013) that Stage 3 is compared with.  No full-field dumps needed.
 * **Anisotropic Gaussian density.**  ``GaussianCloudImpl`` takes a per-axis
   sigma, so the Anisimov ellipsoidal plume that Stage 2 integrates maps onto
   it directly rather than through a hand-written density functor.

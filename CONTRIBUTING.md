@@ -27,7 +27,7 @@ python -m pytest tests/ -q
 # 2. Internal physics & conservation-law audit (575 invariants, 0 warnings, 0 failures)
 python scripts/physics_audit.py
 
-# 3. Published experimental & hydrocode benchmark suite (34/36 pass, 2 tracked open items)
+# 3. Published experimental & hydrocode benchmark suite (33/36 pass, 3 tracked open items)
 python -m hvi_emp validate
 ```
 

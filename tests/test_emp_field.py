@@ -96,7 +96,7 @@ def test_near_field_is_blanked_not_drawn(sc, tmp_path):
     # the .pvd must carry the reason, not just the geometry
     raw = Path(res["pvd"]).read_text()
     assert "far-field form does not hold" in raw
-    assert "184x" in raw
+    assert "orders of magnitude" in raw
 
 
 def test_amplitude_caveat_travels_with_the_data(sc, tmp_path):
@@ -105,7 +105,7 @@ def test_amplitude_caveat_travels_with_the_data(sc, tmp_path):
     raw = Path(res["pvd"]).read_text()
     assert "docs/physics/validation.md" in raw
     assert "not simulated" in raw
-    assert "184x" in EMP_VIZ_NOTICE
+    assert "orders of magnitude" in EMP_VIZ_NOTICE
 
 
 def test_normalised_field_is_written_and_bounded(sc, tmp_path):

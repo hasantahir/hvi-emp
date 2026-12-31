@@ -7,7 +7,7 @@ candidate explanation for the framework's one open disagreement with
 experiment (the charge-yield velocity exponent).  It is implemented here so
 the question can be answered with a number rather than an assumption.
 
-**The answer is that it is negligible for impact plumes.**  For a 1 pg Fe
+**The answer is that it is negligible for impact plumes.**  For a 1 ng Fe
 impact on Al at 50 km/s the radiative cooling time exceeds the expansion time
 by a factor ~54 at plume formation, and the ratio grows by six more orders of
 magnitude as the plume thins.  Adiabatic expansion wins everywhere.  Keeping

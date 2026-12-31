@@ -601,51 +601,56 @@ def couple_to_structure(emp: EMPResult,
     fluence = float(trapezoid(S_t, t)) if t.size >= 2 else 0.0
     gain = 10.0 ** (antenna_gain_dBi / 10.0)
 
-    use_spectral = (emp.f.size >= 2 and emp.E_spec.size == emp.f.size
-                    and E.size >= 2)
+    # The receiver-band spectra, when present, are what E_t was built from.
+    # Falling back to the plotted spectrum supports hand-built results.
+    banded = getattr(emp, "band_f", None) is not None
+    f = emp.band_f if banded else emp.f
+    E_spec = emp.band_E_spec if banded else emp.E_spec
+    use_spectral = (f.size >= 2 and E_spec.size == f.size and E.size >= 2)
     if use_spectral:
-        df = float(emp.f[1] - emp.f[0])
+        df = float(f[1] - f[0])
         n_t = len(E)
-        norm_ifft = (len(emp.f) - 1) * 2.0 * df
-        B_spec = emp.diagnostics.get("B_spec")
-        if B_spec is None or len(B_spec) != len(emp.f):
+        norm_ifft = n_t * df
+        B_spec = (emp.band_B_spec if banded
+                  else emp.diagnostics.get("B_spec"))
+        if B_spec is None or len(B_spec) != len(f):
             if emp.diagnostics.get("include_near_field"):
                 B_spec = np.fft.rfft(B) / max(norm_ifft, 1e-300)
             else:
-                B_spec = emp.E_spec / C_LIGHT
+                B_spec = E_spec / C_LIGHT
         else:
             B_spec = np.asarray(B_spec)
 
-        i_omega = 1j * 2.0 * np.pi * emp.f
-        h_eff = monopole_effective_height(emp.f, wire_length)
+        i_omega = 1j * 2.0 * np.pi * f
+        h_eff = monopole_effective_height(f, wire_length)
 
         # Unshielded spectral dB/dt and monopole waveform
         dBdt = np.fft.irfft(i_omega * B_spec, n=n_t) * norm_ifft
         V_loop = float(np.max(np.abs(dBdt)) * loop_area)
-        V_mono_t = np.fft.irfft(emp.E_spec * h_eff, n=n_t) * norm_ifft
+        V_mono_t = np.fft.irfft(E_spec * h_eff, n=n_t) * norm_ifft
         V_mono = float(np.max(np.abs(V_mono_t)))
 
         # Shielded spectral waveforms (identical path for aperture_length == 0
         # and > 0, guaranteeing continuity as aperture_length -> 0+)
-        se_f = shielding_effectiveness_dB(emp.f, shielding_dB, aperture_length)
+        se_f = shielding_effectiveness_dB(f, shielding_dB, aperture_length)
         H_sh = 10.0 ** (-se_f / 20.0)
         dBdt_sh = np.fft.irfft(i_omega * B_spec * H_sh, n=n_t) * norm_ifft
         V_loop_sh = float(np.max(np.abs(dBdt_sh)) * loop_area)
-        V_mono_sh_t = np.fft.irfft(emp.E_spec * h_eff * H_sh, n=n_t) * norm_ifft
+        V_mono_sh_t = np.fft.irfft(E_spec * h_eff * H_sh, n=n_t) * norm_ifft
         V_mono_sh = float(np.max(np.abs(V_mono_sh_t)))
 
         # Broadband received energy U_rec = (2 / Z0) int A_eff(f) |E(f)|^2 df
         # converted to equivalent peak power over pulse duration tau_eff = fluence / S_peak
-        pos = emp.f > 0.0
-        lam_f = C_LIGHT / emp.f[pos]
+        pos = f > 0.0
+        lam_f = C_LIGHT / f[pos]
         A_eff_f = (lam_f ** 2 / (4.0 * np.pi)) * gain
         U_rec = float((2.0 / Z_0)
-                      * trapezoid(A_eff_f * (np.abs(emp.E_spec[pos]) ** 2),
-                                  emp.f[pos]))
+                      * trapezoid(A_eff_f * (np.abs(E_spec[pos]) ** 2),
+                                  f[pos]))
         tau_eff = fluence / S_peak if S_peak > 0.0 else 0.0
         P_rec = U_rec / tau_eff if tau_eff > 0.0 else 0.0
         A_eff = U_rec / fluence if fluence > 0.0 else float(
-            (C_LIGHT / max(emp.f[int(np.argmax(emp.psd))], 1.0)) ** 2
+            (C_LIGHT / max(f[int(np.argmax(np.abs(E_spec)))], 1.0)) ** 2
             / (4.0 * np.pi) * gain)
         lam = float(np.sqrt(max(4.0 * np.pi * A_eff / max(gain, 1e-30), 0.0)))
     else:
@@ -708,6 +713,7 @@ def couple_to_structure(emp: EMPResult,
             "cavity_wall_SE_dB": se_cav_B,
             "cavity_upset_risk": bool(V_cav_sh > thr_cmos),
             "emp_upset_risk": bool(V_emp_sh > thr_cmos),
+            "bandwidth_Hz": getattr(emp, "bandwidth", None),
             "fluence_J_per_m2": fluence,
             "received_energy_J": U_rec,
             "A_eff": A_eff, "lambda_eff": lam, "lambda_peak": lam,

@@ -23,8 +23,8 @@ styles and markers) is set in `STYLE` and `PAL` at the top of the script.
 |---|---|
 | `validation` | every comparison against published data, model/reference ratio and tolerance bands, with DOIs in the CSV (`hvi_emp/references.py`) |
 | `charge_yield_vs_velocity` | Q at formation and after freeze-out (with shaded recombination loss and vaporization-regime shading), plume state, 916 MHz field, 10–72 km/s |
-| `closure_bracket` | 315 / 916 MHz peak field lollipop bracket for `debye`, `calibrated`, and `fletcher` closures, overlaid with the 3D3V PIConGPU resolved band and Close et al. (2013) |
-| `pulse_spectrum` | reference-case `E(t)` with spy zoom inset on the peak transient, plus energy spectral density with 315/916 MHz bands and shaded >200 MHz grid-limited zone |
+| `closure_bracket` | 916 MHz field range between the `debye` and `fletcher` closures, 1T and 2T, for Fe on W at 1, 10 and 100 fg, against Close et al. (2013) |
+| `pulse_spectrum` | reference-case E(t) and spectrum, measured bands marked, the region above the receiver bandwidth shaded |
 | `sensitivity` | ranked tornado chart of decades of Q and E(916 MHz) spanned by each semi-free parameter |
 | `multiscale_architecture` | log-space vs. log-time multiphysics waterfall diagram across all 7 solvers (`LAMMPS`, `miluphcuda`, `M2C`, `hvi_emp`, `Idefix`, `PIConGPU`, `WarpX`) with light-cone and handoff arrows |
 | `picongpu_scaling` | archived 3D3V PIConGPU velocity scaling (including 28 km/s Tillotson threshold and 320³ VV&UQ), material sweep (`Al→Al`, `Fe→Al`, `Fe→W`), and oblique incidence |

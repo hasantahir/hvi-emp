@@ -558,9 +558,10 @@ def collision_frequency_ei(n_e: float, T_eV: float, Z: float = 1.0,
     """Electron-ion Coulomb collision frequency [1/s].
 
     NRL: nu_ei = 2.91e-6 n_e[cm^-3] Z_eff lnLambda Te[eV]^-3/2  s^-1.
-    Scales as n_e, i.e. *faster* than the plasma frequency (~ n_e^1/2), which
-    is why an expanding impact plasma inevitably crosses from collisional to
-    collisionless -- the trigger for the Close et al. EMP mechanism.
+    At fixed T_e it falls as n_e, faster than the plasma frequency
+    (~ n_e^1/2), so an expanding plasma whose electrons stay warm becomes
+    collisionless -- the trigger for the Close et al. EMP mechanism. If they
+    cool adiabatically (T_e ~ n^2/3) nu_ei stays constant instead.
     """
     if n_e <= 0 or T_eV <= 0:
         return 0.0
@@ -780,22 +781,33 @@ class IonisationTable:
     def u(self, n_h: float, T: float) -> float:
         """Interpolated internal energy per heavy particle [J]."""
         ln = np.log10(max(n_h, 10.0**self.logn[0]))
-        lt = np.clip(np.log10(max(T, 1.0)), self.logT[0], self.logT[-1])
+        T_lo = 10.0**self.logT[0]
+        lt = np.clip(np.log10(max(T, T_lo)), self.logT[0], self.logT[-1])
         i, w = self._weights(ln)
         u0 = np.interp(lt, self.logT, self.log_u_grid[i])
         u1 = np.interp(lt, self.logT, self.log_u_grid[i + 1])
-        return float(np.exp((1 - w) * u0 + w * u1))
+        # Neutral monatomic limit below the grid; inverse of `temperature`.
+        cold = min(max(T, 0.0) / T_lo, 1.0)
+        return float(np.exp((1 - w) * u0 + w * u1) * cold)
 
     def temperature(self, n_h: float, u_atom: float) -> float:
-        """Invert u -> T at fixed density [K]."""
+        """Invert u -> T at fixed density [K].
+
+        Below the coldest tabulated temperature the gas is neutral and
+        monatomic, so u = 3/2 k T and T is proportional to u. That limit is
+        used directly. Returning the grid edge instead (100 K, the behaviour
+        up to v1.0.0) put a floor under the late plume: its pressure stopped
+        falling, and the resonant-shell field at 315-916 MHz, which is
+        proportional to T_e, was set by the grid rather than by the physics.
+        """
         if u_atom <= 0:
-            return 10.0**self.logT[0]
+            return 0.0
         ln = np.log10(max(n_h, 10.0**self.logn[0]))
         i, w = self._weights(ln)
         col = (1 - w) * self.log_u_grid[i] + w * self.log_u_grid[i + 1]
         lu = np.log(u_atom)
         if lu <= col[0]:
-            return 10.0**self.logT[0]
+            return float(10.0**self.logT[0] * np.exp(lu - col[0]))
         if lu >= col[-1]:
             return 10.0**self.logT[-1]
         return float(10.0 ** np.interp(lu, col, self.logT))

@@ -285,6 +285,7 @@ if USING_PYDANTIC:                                          # pragma: no cover
         B0: float = 0.0
         initial_potential: float = 0.0
         aperture_length: float = 0.0
+        bandwidth: float = 1.0e9
         bands: tuple[float, ...] = (315e6, 916e6)
 
         @field_validator("expansion_model")
@@ -357,6 +358,7 @@ else:
         B0: float = 0.0
         initial_potential: float = 0.0
         aperture_length: float = 0.0
+        bandwidth: float = 1.0e9
         bands: tuple = (315e6, 916e6)
 
         def __post_init__(self):
@@ -411,7 +413,8 @@ def _check_scenario_fields(d: dict) -> dict:
     """Physics bounds on a scenario. Raises `ConfigError`."""
     for key in ("velocity", "mass", "angle_deg", "n_decay", "core_scale",
                 "plume_expansion_factor", "r_sensor", "theta_deg",
-                "aspect0", "B0", "initial_potential", "aperture_length"):
+                "aspect0", "B0", "initial_potential", "aperture_length",
+                "bandwidth"):
         if d.get(key) is not None:
             require_number(d[key], f"scenario field {key!r}")
     v = d.get("velocity", 0.0)
@@ -451,15 +454,20 @@ def _check_scenario_fields(d: dict) -> dict:
             f"angular law.")
     if d.get("closure") not in ("debye", "calibrated", "fletcher", None):
         raise ConfigError(
-            f"closure must be 'debye' (conservative), 'calibrated' (xi=30 "
-            f"from Close 2013) or 'fletcher' (aggressive), got "
-            f"{d['closure']!r}. These differ by ~191x in EMP amplitude -- "
+            f"closure must be 'debye' (conservative), 'calibrated' (xi=30, "
+            f"calibration withdrawn) or 'fletcher' (aggressive), got "
+            f"{d['closure']!r}. These differ by orders of magnitude -- "
             f"see docs/physics/validation.md before choosing.")
     b0 = d.get("B0")
     if b0 is not None and not (0.0 <= b0 <= 10.0):
         raise ConfigError(
             f"B0 = {b0!r} T is outside 0 - 10 T. Note the unit is TESLA "
             f"(LEO geomagnetic field is ~30e-6 T, GEO is ~100e-9 T).")
+    bw = d.get("bandwidth")
+    if bw is not None and not (1e3 <= bw <= 1e13):
+        raise ConfigError(
+            f"bandwidth = {bw!r} Hz is outside 1e3 - 1e13 Hz. It is the "
+            f"receiver bandwidth for peak fields and coupled voltages.")
     ap = d.get("aperture_length")
     if ap is not None and not (0.0 <= ap <= 10.0):
         raise ConfigError(

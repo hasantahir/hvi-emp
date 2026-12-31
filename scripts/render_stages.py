@@ -163,7 +163,7 @@ def main(argv=None) -> int:
     print()
     print("  Each of these is ONE code at ONE scale. Unlike the composite,")
     print("  nothing here needs a caveat about joined simulations -- but the")
-    print("  EMP wavefront still carries the 184x amplitude bracket, and its")
+    print("  EMP wavefront amplitude is uncertain by orders of magnitude, and its")
     print("  box is metres where the plume is millimetres.")
     return 0
 

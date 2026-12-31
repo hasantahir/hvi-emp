@@ -87,7 +87,9 @@ def _scenario_digest(sc) -> dict:
             "peak_E_V_per_m": sc.emp.peak_field,
             "peak_B_T": sc.emp.peak_field / 2.99792458e8,
             "energy_radiated_J": sc.emp.energy_radiated,
-            "spectral_peak_Hz": float(sc.emp.f[int(np.argmax(sc.emp.psd))]),
+            "bandwidth_Hz": sc.emp.bandwidth,
+            # null: the maximum is at or beyond the end of the grid
+            "spectral_peak_Hz": sc.emp.spectral_peak,
             "band_100_500MHz_V_per_m": sc.emp.band_field(1e8, 5e8),
             "band_0p5_2GHz_V_per_m": sc.emp.band_field(5e8, 2e9),
         }
@@ -151,7 +153,8 @@ def cmd_run(args) -> int:
         initial_potential=args.initial_potential,
         loop_area=args.loop_area, wire_length=args.wire_length,
         shielding_dB=args.shielding_db,
-        aperture_length=args.aperture_length)
+        aperture_length=args.aperture_length,
+        bandwidth=args.bandwidth)
     print(sc.summary())
     if args.json:
         with open(args.json, "w") as fh:
@@ -336,6 +339,9 @@ def build_parser() -> argparse.ArgumentParser:
                    default=0.10)
     r.add_argument("--shielding-db", dest="shielding_db", type=float,
                    default=40.0)
+    r.add_argument("--bandwidth", type=float, default=1.0e9,
+                   help="receiver bandwidth for peak field and coupled "
+                        "voltages [Hz]")
     r.add_argument("--aperture-length", dest="aperture_length", type=float,
                    default=0.0,
                    help="longest unsealed enclosure seam/slot [m]")
