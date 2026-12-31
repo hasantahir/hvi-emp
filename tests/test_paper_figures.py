@@ -1,4 +1,4 @@
-"""paper/make_figures.py: data and manifest without matplotlib or solvers."""
+"""paper/make_figures.py: data, 4-format export, and manifest verification."""
 
 import importlib.util
 import json
@@ -17,7 +17,8 @@ def _module():
 
 def test_data_and_manifest(tmp_path):
     mod = _module()
-    m = mod.build(["closure_bracket", "pulse_spectrum"], tmp_path, plots=False)
+    m = mod.build(["closure_bracket", "pulse_spectrum", "warpx_vvuq"],
+                  tmp_path, plots=False)
     on_disk = json.loads((tmp_path / "manifest.json").read_text())
     assert on_disk["figures"].keys() == m["figures"].keys()
     assert on_disk["versions"]["hvi_emp"]
@@ -32,10 +33,20 @@ def test_data_and_manifest(tmp_path):
     assert 100 < br["bracket_916MHz_free_space"] < 300
     assert (tmp_path / "data" / "pulse_spectrum_time.csv").is_file()
     assert (tmp_path / "data" / "pulse_spectrum_spectrum.csv").is_file()
+    assert (tmp_path / "data" / "warpx_vvuq_conv300.csv").is_file()
 
 
 def test_every_figure_is_listed():
     mod = _module()
-    assert set(mod.FIGURES) == {"validation", "charge_yield_vs_velocity",
-                                "closure_bracket", "pulse_spectrum",
-                                "sensitivity"}
+    assert set(mod.FIGURES) == {
+        "validation",
+        "charge_yield_vs_velocity",
+        "closure_bracket",
+        "pulse_spectrum",
+        "sensitivity",
+        "multiscale_architecture",
+        "picongpu_scaling",
+        "warpx_vvuq",
+        "mhd_sph_multiphysics",
+    }
+    assert set(mod.DEFAULT_FORMATS) == {"svg", "pdf", "eps", "png"}

@@ -2,7 +2,7 @@
 
 ```bash
 pip install -e ".[plots]"
-python paper/make_figures.py            # ~25 s on a laptop, no external solvers
+python paper/make_figures.py            # ~20 s on a laptop, no external solvers
 ```
 
 This writes `paper/output/`:
@@ -10,20 +10,25 @@ This writes `paper/output/`:
 | path | contents |
 |---|---|
 | `data/*.csv` | the numbers behind every figure, so a value can be checked without running anything |
-| `figures/*.pdf`, `*.png` | the figures (needs matplotlib; `--no-plots` skips them) |
+| `figures/*.{svg,pdf,eps,png}` | publication-grade figures in vector SVG, PDF, EPS (opaque RGB tinting for zero PostScript transparency artifacts) and 300-DPI PNG (`--no-plots` skips them; `--formats` selects a subset) |
 | `manifest.json` | git commit and dirty flag, Python and package versions, parameters, runtime, and the SHA-256 of every file |
 
 `python paper/make_figures.py --list` shows what it makes; `--only NAME ...`
-picks a subset. Journal styling (column widths, font sizes) is in `STYLE` at the
-top of the script.
+picks a subset. Journal styling (IEEE Transactions single/double column widths,
+STIX math fonts, Okabe–Ito/Paul Tol colorblind-safe palette) is set in `STYLE`
+and `PAL` at the top of the script.
 
 | name | what it shows |
 |---|---|
-| `validation` | every comparison against published data, model/reference ratio and tolerance, with DOIs in the CSV (`hvi_emp/references.py`) |
-| `charge_yield_vs_velocity` | Q at formation and after freeze-out, plume state, 916 MHz field, 10-72 km/s |
-| `closure_bracket` | 315 / 916 MHz peak field for the `debye`, `calibrated` and `fletcher` closures, free space and ground plane, against Close et al. (2013) |
-| `pulse_spectrum` | reference-case E(t) and spectrum, measured bands marked, the grid-limited region above 200 MHz shaded |
-| `sensitivity` | decades of Q and E(916 MHz) spanned by each semi-free parameter |
+| `validation` | every comparison against published data, model/reference ratio and tolerance bands, with DOIs in the CSV (`hvi_emp/references.py`) |
+| `charge_yield_vs_velocity` | Q at formation and after freeze-out (with shaded recombination loss and vaporization-regime shading), plume state, 916 MHz field, 10–72 km/s |
+| `closure_bracket` | 315 / 916 MHz peak field lollipop bracket for `debye`, `calibrated`, and `fletcher` closures, overlaid with the 3D3V PIConGPU resolved band and Close et al. (2013) |
+| `pulse_spectrum` | reference-case `E(t)` with spy zoom inset on the peak transient, plus energy spectral density with 315/916 MHz bands and shaded >200 MHz grid-limited zone |
+| `sensitivity` | ranked tornado chart of decades of Q and E(916 MHz) spanned by each semi-free parameter |
+| `multiscale_architecture` | log-space vs. log-time multiphysics waterfall diagram across all 7 solvers (`LAMMPS`, `miluphcuda`, `M2C`, `hvi_emp`, `Idefix`, `PIConGPU`, `WarpX`) with light-cone and handoff arrows |
+| `picongpu_scaling` | archived 3D3V PIConGPU velocity scaling (including 28 km/s Tillotson threshold and 320³ VV&UQ), material sweep (`Al→Al`, `Fe→Al`, `Fe→W`), and oblique incidence |
+| `warpx_vvuq` | archived coupled `M2C → WarpX 25.03` radial falloff/impedance, 916 MHz `dx`/`ppc` convergence, and 300 kHz 29× Debye-reduced check |
+| `mhd_sph_multiphysics` | archived Stage 2 `Idefix` MHD cavity vs. Raizer limit & resistive refilling, plus Stage 1 `miluphcuda` CUDA SPH oblique (+55%) and velocity scaling |
 
 ## For a submission
 
@@ -34,10 +39,3 @@ top of the script.
 3. Archive `paper/output/` with the Zenodo record for that tag, and cite the
    DOI in the paper. CI also uploads the same directory as a build artifact on
    every push.
-
-## Not here yet
-
-Figures from M2C, PIConGPU/WarpX, OpenMHD and LAMMPS need solver output that
-cannot be regenerated on a laptop. They belong in a second stage that reads
-reduced, checksummed solver data (probe time series, cavity radius, plume
-profiles) archived alongside the input decks and solver versions.
